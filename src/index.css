@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Barlow Condensed", "Noto Sans Thai", "Plus Jakarta Sans", sans-serif;
+  --font-body: "Noto Sans Thai", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Sukhumvit Set", "Sarabun", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-gothic: "UnifrakturMaguntia", "Old English Text MT", serif;
+
+  --color-arena-void: #050814;
+  --color-arena-deep: #091026;
+  --color-arena-surface: #0f1833;
+  --color-arena-cobalt: #007bff;
+  --color-arena-cyan: #00e5ff;
+  --color-arena-platinum: #dce4f0;
+  --color-arena-gold: #d4af37;
+  --color-arena-gold-soft: #f0d77d;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    min-height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #050814;
+    color: #dce4f0;
+    font-family: var(--font-body);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button {
+    cursor: pointer;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.chamfer-card {
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+}
+
+.chamfer-sm {
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+}
+
+.chamfer-slant {
+  clip-path: polygon(12px 0, 100% 0, calc(100% - 12px) 100%, 0 100%);
+}
+
+.chamfer-ribbon-l {
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%, 6px 50%);
+}
+
+.chamfer-ribbon-r {
+  clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+}
+
+/* Subtle dark tactical wireframe motif echoing the UI reference sheet */
+.esports-grid-bg {
+  background-color: #060b18;
+  background-image:
+    linear-gradient(120deg, rgba(56, 189, 248, 0.035) 1px, transparent 1px),
+    linear-gradient(60deg, rgba(37, 99, 235, 0.035) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% 0%, rgba(29, 78, 216, 0.16), transparent 62%);
+  background-size: 64px 64px, 64px 64px, 100% 100%;
+}
+
+/* Custom glowing-pip slider track matching the reference sheet */
+input[type='range'].tactical-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  background: linear-gradient(90deg, #0b1633 0%, #162a5b 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  outline: none;
+}
+input[type='range'].tactical-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 8px;
+  height: 18px;
+  background: #ffffff;
+  border: 1px solid #38bdf8;
+  box-shadow: 0 0 8px #ffffff, 0 0 14px #38bdf8;
+  cursor: pointer;
+}
+input[type='range'].tactical-range::-moz-range-thumb {
+  width: 8px;
+  height: 18px;
+  border-radius: 0;
+  background: #ffffff;
+  border: 1px solid #38bdf8;
+  box-shadow: 0 0 8px #ffffff, 0 0 14px #38bdf8;
+  cursor: pointer;
+}
+
+/* Custom thin scrollbars inside dark esports panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #070d1f;
+}
+::-webkit-scrollbar-thumb {
+  background: #1f3264;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #1d4ed8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

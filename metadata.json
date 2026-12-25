@@ -1,0 +1,6 @@
+{
+  "name": "ONE SHOT: ONE CROWN",
+  "description": "1v1 side-scrolling tactical sniper esports arena league featuring 8 teams, 7 rounds, high-fashion streetwear customization, realistic ballistics, and a 360° championship trophy showcase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
