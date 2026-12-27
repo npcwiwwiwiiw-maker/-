@@ -13,6 +13,7 @@ import {
   persistSaveData,
   syncPlayerCharIntoLeague,
 } from './data/storage';
+import { GunShopModal, hydrateEconomyState, subscribeEconomy } from './guns';
 import type {
   AudioSettings,
   CharacterConfig,
@@ -37,7 +38,39 @@ export default function App() {
     return 'title';
   });
   const [audioModalOpen, setAudioModalOpen] = useState(false);
+  const [armoryModalOpen, setArmoryModalOpen] = useState(false);
   const [activeMatchId, setActiveMatchId] = useState<string | null>(null);
+
+  // Sync SHOTS economy store with React save state bidirectionally
+  useEffect(() => {
+    hydrateEconomyState({
+      shots: save.shots,
+      unlockedSkins: save.unlockedSkins,
+      equippedSkinId: save.equippedSkinId,
+    });
+    return subscribeEconomy((econ) => {
+      setSave((prev) => {
+        if (
+          prev.shots === econ.shots &&
+          prev.equippedSkinId === econ.equippedSkinId &&
+          prev.unlockedSkins.length === econ.unlockedSkins.length &&
+          prev.unlockedSkins.every((s, idx) => s === econ.unlockedSkins[idx])
+        ) {
+          return prev;
+        }
+        const nextChar = { ...prev.playerCharacter, gunSkinId: econ.equippedSkinId };
+        return {
+          ...prev,
+          shots: econ.shots,
+          unlockedSkins: econ.unlockedSkins,
+          equippedSkinId: econ.equippedSkinId,
+          playerCharacter: nextChar,
+          league: syncPlayerCharIntoLeague(prev.league, nextChar),
+        };
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Persist save state automatically to localStorage
   useEffect(() => {
@@ -197,10 +230,13 @@ export default function App() {
           playerChar={save.playerCharacter}
           league={save.league}
           audio={save.audio}
+          shots={save.shots}
+          paused={armoryModalOpen || audioModalOpen}
           onNavigate={setScreen}
           onPlayMatch={handlePlayNextMatch}
           onToggleMute={handleToggleMute}
           onOpenAudio={() => setAudioModalOpen(true)}
+          onOpenArmory={() => setArmoryModalOpen(true)}
         />
       )}
 
@@ -256,6 +292,15 @@ export default function App() {
           onClose={() => setAudioModalOpen(false)}
         />
       )}
+
+      <GunShopModal
+        open={armoryModalOpen}
+        shots={save.shots}
+        unlockedSkins={save.unlockedSkins}
+        equippedSkinId={save.equippedSkinId}
+        weaponId={save.playerCharacter.weaponId}
+        onClose={() => setArmoryModalOpen(false)}
+      />
     </div>
   );
 }

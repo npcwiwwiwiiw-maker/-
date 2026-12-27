@@ -2,11 +2,22 @@ import { audioEngine } from '../audio/sound';
 import { WEAPON_BY_ID } from '../data/catalog';
 import type {
   ArenaCover,
+  GunSkinId,
   HUDMatchSnapshot,
   MatchStatsSide,
   TeamSpec,
   WeaponSpec,
 } from '../data/types';
+import {
+  drawEquippedBulletEffects,
+  getEconomyState,
+  getSkinConfig,
+  gunVfxEngine,
+  migrateGunSkinId,
+  onHeadshot,
+  spawnSkinVFX,
+  subscribeEconomy,
+} from '../guns';
 import { emptyStatsSide } from '../systems/league';
 import {
   drawArenaCovers,
@@ -36,6 +47,8 @@ import { InputManager } from './input';
 
 interface Bullet {
   active: boolean;
+  shotId: string;
+  skinId: GunSkinId;
   owner: 'player' | 'enemy';
   weapon: WeaponSpec;
   x: number;
@@ -50,6 +63,8 @@ interface Bullet {
   whizzed: boolean;
   trail: Array<{ x: number; y: number }>;
   color: string;
+  overcharge: boolean;
+  chargeRatio: number;
 }
 
 interface Casing {
@@ -123,6 +138,12 @@ interface Fighter {
   aiming: boolean;
   holdingBreath: boolean;
   breath: number;
+  charging: boolean;
+  chargeRatio: number;
+  chargeLocked: boolean;
+  lockedAimAngle: number;
+  lockedFacing: 1 | -1;
+  playedMaxChargeChime: boolean;
   hitFlash: number;
   hitStagger: number;
   walkPhase: number;
@@ -165,6 +186,7 @@ const ROUND_TIME_LIMIT = 75;
 const PARTICLE_POOL_SIZE = 220;
 const CASING_POOL_SIZE = 40;
 const BULLET_POOL_SIZE = 24;
+let matchEngineInstanceSeq = 1;
 
 export class SniperArenaEngine {
   private canvas: HTMLCanvasElement;
@@ -216,6 +238,12 @@ export class SniperArenaEngine {
   private hitMarker: HUDMatchSnapshot['hitMarker'] = { type: 'none', timer: 0 };
   private damageFeed: HUDMatchSnapshot['damageFeed'] = [];
 
+  private currentSkinId: GunSkinId = getEconomyState().equippedSkinId;
+  private economyUnsub: (() => void) | null = null;
+  private matchShotPrefix = `m${Date.now().toString(36)}-${matchEngineInstanceSeq++}`;
+  private nextShotId = 1;
+  private pausedForModal = false;
+
   private resizeObserver: ResizeObserver | null = null;
 
   constructor(
@@ -238,10 +266,18 @@ export class SniperArenaEngine {
     this.callbacks = callbacks;
     this.input = new InputManager(canvas);
 
+    this.currentSkinId = getEconomyState().equippedSkinId;
+    this.economyUnsub = subscribeEconomy((econ) => {
+      this.currentSkinId = econ.equippedSkinId;
+      this.emitHud();
+    });
+
     // Pre-allocate zero-GC object pools
     for (let i = 0; i < BULLET_POOL_SIZE; i++) {
       this.bullets.push({
         active: false,
+        shotId: '',
+        skinId: 'plasma',
         owner: 'player',
         weapon: WEAPON_BY_ID.bolt_heavy,
         x: 0,
@@ -255,7 +291,9 @@ export class SniperArenaEngine {
         hitEnemyAlready: false,
         whizzed: false,
         trail: [],
-        color: '#00E5FF',
+        color: '#00f0ff',
+        overcharge: false,
+        chargeRatio: 0,
       });
     }
     for (let i = 0; i < CASING_POOL_SIZE; i++) {
@@ -322,6 +360,12 @@ export class SniperArenaEngine {
       aiming: false,
       holdingBreath: false,
       breath: 100,
+      charging: false,
+      chargeRatio: 0,
+      chargeLocked: false,
+      lockedAimAngle: facing === 1 ? 0 : Math.PI,
+      lockedFacing: facing,
+      playedMaxChargeChime: false,
       hitFlash: 0,
       hitStagger: 0,
       walkPhase: 0,
@@ -352,6 +396,7 @@ export class SniperArenaEngine {
     this.covers = createArenaCovers();
     this.bullets.forEach((b) => (b.active = false));
     this.casings.forEach((c) => (c.active = false));
+    gunVfxEngine.clear();
     this.roundTimer = ROUND_TIME_LIMIT;
     this.suddenDeath = false;
     this.slowMoTimer = 0;
@@ -382,6 +427,12 @@ export class SniperArenaEngine {
       f.recoilKick = 0;
       f.oneHandShotTimer = 0;
       f.breath = 100;
+      f.charging = false;
+      f.chargeRatio = 0;
+      f.chargeLocked = false;
+      f.lockedAimAngle = facing === 1 ? 0 : Math.PI;
+      f.lockedFacing = facing;
+      f.playedMaxChargeChime = false;
       f.hitFlash = 0;
       f.hitStagger = 0;
       f.alive = true;
@@ -425,6 +476,10 @@ export class SniperArenaEngine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    if (this.economyUnsub) {
+      this.economyUnsub();
+      this.economyUnsub = null;
+    }
     this.input.detach();
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
@@ -432,8 +487,36 @@ export class SniperArenaEngine {
     }
   }
 
+  private resetPlayerChargeState(): void {
+    this.player.charging = false;
+    this.player.chargeRatio = 0;
+    this.player.chargeLocked = false;
+    this.player.playedMaxChargeChime = false;
+  }
+
+  public setModalPaused(open: boolean): void {
+    this.input.modalOpen = open;
+    this.input.clearAll();
+    if (open) {
+      this.resetPlayerChargeState();
+      if (!this.pausedForModal && this.phase !== 'paused' && this.phase !== 'match_end') {
+        this.phaseBeforePause = this.phase;
+        this.phase = 'paused';
+        this.pausedForModal = true;
+        this.emitHud();
+      }
+    } else if (this.pausedForModal) {
+      this.pausedForModal = false;
+      if (this.phase === 'paused') {
+        this.phase = this.phaseBeforePause;
+        document.body.dataset.state = 'playing';
+        this.emitHud();
+      }
+    }
+  }
+
   public togglePause(): void {
-    if (this.phase === 'match_end') return;
+    if (this.phase === 'match_end' || this.pausedForModal) return;
     if (this.phase === 'paused') {
       this.phase = this.phaseBeforePause;
       document.body.dataset.state = 'playing';
@@ -443,6 +526,7 @@ export class SniperArenaEngine {
       this.phase = 'paused';
       document.body.dataset.state = 'paused';
       this.input.clearAll();
+      this.resetPlayerChargeState();
     }
     this.emitHud();
   }
@@ -595,6 +679,7 @@ export class SniperArenaEngine {
         this.updateSim(dt * timeScale);
       }
       this.updateParticles(dt);
+      gunVfxEngine.update(dt);
       this.updateCamera(dt);
     }
 
@@ -611,6 +696,7 @@ export class SniperArenaEngine {
   };
 
   private handleGlobalKeys(): void {
+    if (this.input.modalOpen) return;
     if (this.input.wasJustPressed('Escape') || this.input.wasJustPressed('KeyP')) {
       this.togglePause();
     }
@@ -737,30 +823,70 @@ export class SniperArenaEngine {
     p.aiming = this.input.isAimHeld();
     p.holdingBreath = this.input.isBreathHeld() && p.breath > 4;
 
-    // World aim from mouse pointer or touch aim pad
-    let targetWorldX = p.x + p.facing * 420;
-    let targetWorldY = p.y - 98;
-    if (this.input.touch.aimingActive && (Math.abs(this.input.touch.aimX) > 0.1 || Math.abs(this.input.touch.aimY) > 0.1)) {
-      targetWorldX = p.x + this.input.touch.aimX * 420;
-      targetWorldY = (p.y - 98) + this.input.touch.aimY * 420;
-    } else if (this.input.hasPointerMoved) {
-      const wp = this.screenToWorld(this.input.pointerScreenX, this.input.pointerScreenY);
-      targetWorldX = wp.x;
-      targetWorldY = wp.y;
+    const chargeState = this.input.getChargeState();
+    const releasedShots = this.input.consumeReleasedShots();
+
+    const resolveAimFromCoords = (coords: { clientX: number; clientY: number } | null) => {
+      let targetWorldX = p.x + p.facing * 420;
+      let targetWorldY = p.y - 98;
+      if (
+        this.input.touch.aimingActive &&
+        (Math.abs(this.input.touch.aimX) > 0.1 || Math.abs(this.input.touch.aimY) > 0.1)
+      ) {
+        targetWorldX = p.x + this.input.touch.aimX * 420;
+        targetWorldY = (p.y - 98) + this.input.touch.aimY * 420;
+      } else if (coords) {
+        const wp = this.screenToWorld(coords.clientX, coords.clientY);
+        targetWorldX = wp.x;
+        targetWorldY = wp.y;
+      } else if (this.input.hasPointerMoved) {
+        const wp = this.screenToWorld(this.input.pointerScreenX, this.input.pointerScreenY);
+        targetWorldX = wp.x;
+        targetWorldY = wp.y;
+      } else {
+        targetWorldX = this.enemy.x;
+        targetWorldY = this.enemy.y - 110;
+      }
+      const dx = targetWorldX - p.x;
+      const dy = targetWorldY - (p.y - 98);
+      return {
+        facing: (dx >= 0 ? 1 : -1) as 1 | -1,
+        angle: Math.atan2(dy, dx),
+      };
+    };
+
+    if (chargeState.holding) {
+      // Lock initial aim angle & facing at the exact press coordinate until released
+      if (!p.chargeLocked) {
+        const initial = resolveAimFromCoords(chargeState.lockedAimCoords);
+        p.lockedFacing = initial.facing;
+        p.lockedAimAngle = initial.angle;
+        p.chargeLocked = true;
+        p.playedMaxChargeChime = false;
+      }
+      p.facing = p.lockedFacing;
+      p.aimAngle = p.lockedAimAngle;
+      p.charging = chargeState.charging;
+      p.chargeRatio = chargeState.chargeRatio;
+      if (p.charging && p.chargeRatio >= 0.99 && !p.playedMaxChargeChime) {
+        p.playedMaxChargeChime = true;
+        audioEngine.playChargeMax(this.currentSkinId);
+      }
     } else {
-      // Gentle default facing enemy
-      targetWorldX = this.enemy.x;
-      targetWorldY = this.enemy.y - 102;
+      p.charging = false;
+      p.chargeRatio = 0;
+      p.playedMaxChargeChime = false;
+
+      const resolved = resolveAimFromCoords(null);
+      p.facing = resolved.facing;
+      // Natural Aim Sway (virtually eliminated when holding breath!)
+      const swayMult = p.holdingBreath ? 0.04 : p.aiming ? 0.42 : 0.9;
+      const sway =
+        (Math.sin(this.elapsed * 2.7) * 0.014 + Math.cos(this.elapsed * 4.3) * 0.008) *
+        p.weapon.swayBase *
+        swayMult;
+      p.aimAngle = resolved.angle + sway;
     }
-
-    const dx = targetWorldX - p.x;
-    const dy = targetWorldY - (p.y - 98);
-    p.facing = dx >= 0 ? 1 : -1;
-
-    // Natural Aim Sway (virtually eliminated when holding breath!)
-    const swayMult = p.holdingBreath ? 0.04 : p.aiming ? 0.42 : 0.9;
-    const sway = (Math.sin(this.elapsed * 2.7) * 0.014 + Math.cos(this.elapsed * 4.3) * 0.008) * p.weapon.swayBase * swayMult;
-    p.aimAngle = Math.atan2(dy, dx) + sway;
 
     // Dash / Tactical Roll (Shift) with slide if crouching
     if (this.input.consumeBuffer('dash') && p.dashCooldown <= 0 && p.dashTimer <= 0) {
@@ -829,12 +955,29 @@ export class SniperArenaEngine {
       this.startReload(p);
     }
 
-    // Fire (Left click = aimed shot when holding RMB, else quick-shot; F = explicit One-Handed Quick-Shot!)
-    const wantsQuickShot = this.input.consumeBuffer('quickShot');
-    const wantsFire = this.input.consumeBuffer('fire');
-    if (wantsQuickShot || wantsFire) {
-      const isOneHand = wantsQuickShot || !p.aiming || !p.onGround || p.dashTimer > 0;
-      this.tryFire(p, isOneHand);
+    // Fire: Quick-Shot key [F] fires immediately; canvas & touch fire use Smart Tap-or-Charge release
+    if (this.input.consumeBuffer('quickShot')) {
+      this.tryFire(p, true, 0);
+    }
+
+    for (const shot of releasedShots) {
+      if (p.chargeLocked) {
+        p.facing = p.lockedFacing;
+        p.aimAngle = p.lockedAimAngle;
+      } else if (shot.source === 'canvas') {
+        const resolved = resolveAimFromCoords({
+          clientX: shot.anchorClientX,
+          clientY: shot.anchorClientY,
+        });
+        p.facing = resolved.facing;
+        p.aimAngle = resolved.angle;
+      }
+      const isOneHand = !shot.charged && (!p.aiming || !p.onGround || p.dashTimer > 0);
+      this.tryFire(p, isOneHand, shot.chargeRatio);
+    }
+
+    if (!chargeState.holding) {
+      p.chargeLocked = false;
     }
   }
 
@@ -911,12 +1054,12 @@ export class SniperArenaEngine {
       ai.crouching = archetype === 'anchor' && ai.aiTelegraphTimer <= 0 && ai.onGround;
     }
 
-    // Line-of-sight & Aim calculation
-    const headY = target.crouching ? target.y - 80 : target.y - 122;
-    const bodyY = target.crouching ? target.y - 50 : target.y - 88;
+    // Line-of-sight & Aim calculation synced to s=0.44 rig head/eye coordinates
+    const headY = target.crouching ? target.y - 110 : target.y - 130;
+    const bodyY = target.crouching ? target.y - 68 : target.y - 88;
     const aimHead = Math.random() < skill * 0.42;
     const idealAimY = aimHead ? headY : bodyY;
-    const eyePos = { x: ai.x, y: ai.y - (ai.crouching ? 80 : 108) };
+    const eyePos = { x: ai.x, y: ai.y - (ai.crouching ? 102 : 120) };
     const tgtPos = { x: target.x, y: idealAimY };
     const blocked = this.isLineBlockedBySolidCover(eyePos, tgtPos);
 
@@ -1034,15 +1177,31 @@ export class SniperArenaEngine {
     if (f.reloading || f.ammo >= f.weapon.magSize) return;
     f.reloading = true;
     f.reloadTimer = f.weapon.reloadTime;
-    if (f.side === 'player') audioEngine.playReloadClick();
+    if (f.side === 'player') {
+      audioEngine.playReloadClick();
+      spawnSkinVFX(
+        'reload_aura',
+        { x: f.x, y: f.y },
+        { x: f.x, y: f.y },
+        { skinId: this.currentSkinId, overcharge: Boolean(f.holdingBreath) }
+      );
+    }
   }
 
-  private tryFire(f: Fighter, isOneHand: boolean): void {
+  private tryFire(f: Fighter, isOneHand: boolean, chargeRatio = 0): void {
     if (!f.alive || f.reloading || f.fireCooldown > 0 || f.boltTimer > 0) return;
     if (f.ammo <= 0) {
       this.startReload(f);
       return;
     }
+
+    const clampedCharge = Math.max(0, Math.min(1, chargeRatio));
+    const activeSkinId: GunSkinId =
+      f.side === 'player'
+        ? this.currentSkinId
+        : migrateGunSkinId(f.team.character.gunSkinId);
+    const skinCfg = getSkinConfig(activeSkinId);
+    const isOvercharge = Boolean(f.holdingBreath) || clampedCharge >= 0.35;
 
     f.ammo--;
     f.stats.shotsFired++;
@@ -1054,8 +1213,8 @@ export class SniperArenaEngine {
     const minInterval = 60 / f.weapon.fireRate;
     f.fireCooldown = minInterval;
     f.boltTimer = f.weapon.boltCycleTime;
-    f.recoilKick = 1.0;
-    f.muzzleFlash = 1.0;
+    f.recoilKick = 1.0 + clampedCharge * 0.25;
+    f.muzzleFlash = (isOvercharge ? 1.25 : 1.0) + clampedCharge * 0.25;
 
     // Slight hip/one-hand spread
     const hipSpread = isOneHand ? (Math.random() - 0.5) * 0.045 : 0;
@@ -1064,31 +1223,37 @@ export class SniperArenaEngine {
     // Spawn bullet from world muzzle coordinates
     const spawnX = f.muzzleX || f.x + f.facing * 52;
     const spawnY = f.muzzleY || f.y - 102;
+    const shotId = `${this.matchShotPrefix}-${this.nextShotId++}`;
+    const velocity = f.weapon.muzzleVelocity * (1 + clampedCharge * 0.28);
 
     for (const b of this.bullets) {
       if (!b.active) {
         b.active = true;
+        b.shotId = shotId;
+        b.skinId = activeSkinId;
         b.owner = f.side;
         b.weapon = f.weapon;
         b.x = spawnX;
         b.y = spawnY;
         b.prevX = spawnX;
         b.prevY = spawnY;
-        b.vx = Math.cos(shotAngle) * f.weapon.muzzleVelocity;
-        b.vy = Math.sin(shotAngle) * f.weapon.muzzleVelocity;
+        b.vx = Math.cos(shotAngle) * velocity;
+        b.vy = Math.sin(shotAngle) * velocity;
         b.life = 2.0;
         b.damageFactor = 1.0;
         b.hitEnemyAlready = false;
         b.whizzed = false;
         b.trail = [{ x: spawnX, y: spawnY }];
-        b.color = f.side === 'player' ? '#00E5FF' : '#ff6b6b';
+        b.color = f.side === 'player' ? skinCfg.palette.tracerOuter : '#ff6b6b';
+        b.overcharge = isOvercharge;
+        b.chargeRatio = clampedCharge;
         break;
       }
     }
 
     // Visual & Audio Juice
     const pan = (f.x - this.camX) / (this.viewW * 0.65);
-    audioEngine.playSniperShot(f.weapon, pan, isOneHand);
+    audioEngine.playSniperShot(f.weapon, pan, isOneHand, activeSkinId, isOvercharge, clampedCharge);
     if (f.weapon.boltCycleTime >= 0.6) {
       window.setTimeout(() => {
         if (f.alive) {
@@ -1100,8 +1265,44 @@ export class SniperArenaEngine {
       this.spawnCasing(f.ejectionX, f.ejectionY, f.facing);
     }
 
-    this.spawnParticles(spawnX, spawnY, isOneHand ? 14 : 10, '#ffe8a3', 320, 80, 0.7, shotAngle);
-    this.spawnParticles(spawnX, spawnY, 6, 'rgba(220,230,245,0.75)', 120, -40, 0.5, shotAngle);
+    this.spawnParticles(
+      spawnX,
+      spawnY,
+      isOvercharge ? 26 : 18,
+      skinCfg.palette.vfxSecondary,
+      isOvercharge ? 480 : 380,
+      80,
+      0.8,
+      shotAngle
+    );
+    this.spawnParticles(
+      spawnX,
+      spawnY,
+      isOvercharge ? 18 : 12,
+      skinCfg.palette.vfxPrimary,
+      isOvercharge ? 280 : 210,
+      -40,
+      0.65,
+      shotAngle
+    );
+
+    const targetPt = {
+      x: spawnX + Math.cos(shotAngle) * 160,
+      y: spawnY + Math.sin(shotAngle) * 160,
+    };
+    const vfxIntensity = (isOneHand ? 1.2 : 1.08) * (isOvercharge ? 1.32 : 1) * (1 + clampedCharge * 0.35);
+    spawnSkinVFX('basic', { x: spawnX, y: spawnY }, targetPt, {
+      skinId: activeSkinId,
+      angle: shotAngle,
+      intensity: vfxIntensity,
+      overcharge: isOvercharge,
+    });
+    spawnSkinVFX('muzzle_cone', { x: spawnX, y: spawnY }, targetPt, {
+      skinId: activeSkinId,
+      angle: shotAngle,
+      intensity: vfxIntensity,
+      overcharge: isOvercharge,
+    });
 
     if (f.side === 'player') {
       this.shakeTrauma = Math.min(1, this.shakeTrauma + (f.weapon.soundProfile === 'cannon' ? 0.52 : 0.34));
@@ -1157,7 +1358,14 @@ export class SniperArenaEngine {
       // 2. Arena Bounds
       if (b.x < 0 || b.x > ARENA_WIDTH || b.y > GROUND_Y || b.y < -120) {
         if (b.y >= GROUND_Y) {
-          this.spawnParticles(b.x, GROUND_Y, 7, '#00E5FF', 220, 460, Math.PI, -Math.PI / 2);
+          const groundColor = getSkinConfig(b.skinId).palette.vfxPrimary;
+          this.spawnParticles(b.x, GROUND_Y, 14, groundColor, 260, 460, Math.PI, -Math.PI / 2);
+          spawnSkinVFX(
+            'hit',
+            { x: b.prevX, y: b.prevY },
+            { x: b.x, y: GROUND_Y },
+            { skinId: b.skinId, overcharge: b.overcharge }
+          );
           audioEngine.playCoverImpact(false);
         }
         b.active = false;
@@ -1198,7 +1406,13 @@ export class SniperArenaEngine {
       if (actorRes && (!hitCover || actorRes.t < coverT)) {
         b.hitEnemyAlready = true;
         b.active = false;
-        const rawDmg = calculateDamage(b.weapon, actorRes.zone, b.damageFactor, this.suddenDeath);
+        const rawDmg = calculateDamage(
+          b.weapon,
+          actorRes.zone,
+          b.damageFactor,
+          this.suddenDeath,
+          b.chargeRatio
+        );
         const result = applyDamageToTarget(target.hp, target.armor, rawDmg);
         target.hp = result.hp;
         target.armor = result.armor;
@@ -1208,18 +1422,26 @@ export class SniperArenaEngine {
 
         shooter.stats.shotsHit++;
         shooter.stats.damageDealt += rawDmg;
-        const isHead = actorRes.zone === 'head';
+        const isHead = Boolean(actorRes.isHeadshot ?? actorRes.zone === 'head');
         if (isHead) shooter.stats.headshots++;
         const isKill = target.hp <= 0;
 
-        audioEngine.playHitConfirm(actorRes.zone, isKill);
+        audioEngine.playHitConfirm(actorRes.zone, isKill, b.skinId);
+        const skinVfxCfg = getSkinConfig(b.skinId);
         this.spawnParticles(
           actorRes.point.x,
           actorRes.point.y,
           isHead || isKill ? 24 : 12,
-          isHead ? '#f0d77d' : b.color,
+          isHead ? skinVfxCfg.palette.vfxSecondary : b.color,
           isHead ? 360 : 220,
           360
+        );
+
+        spawnSkinVFX(
+          isHead ? 'headshot' : 'hit',
+          { x: b.prevX, y: b.prevY },
+          actorRes.point,
+          { skinId: b.skinId, angle: Math.atan2(b.vy, b.vx), overcharge: b.overcharge }
         );
 
         const label = isHead ? `เฮดช็อต -${rawDmg}` : `-${rawDmg}`;
@@ -1232,6 +1454,19 @@ export class SniperArenaEngine {
         );
 
         if (b.owner === 'player') {
+          if (isHead) {
+            const shotRes = onHeadshot(b.shotId);
+            if (shotRes.awarded) {
+              this.spawnFloatingText(
+                actorRes.point.x,
+                actorRes.point.y - 54,
+                '+1 SHOTS',
+                '#FDE68A',
+                1.18
+              );
+              this.emitHud();
+            }
+          }
           this.hitMarker = {
             type: isKill ? 'kill' : isHead ? 'head' : actorRes.zone,
             timer: 0.28,
@@ -1259,8 +1494,12 @@ export class SniperArenaEngine {
         }
       } else if (hitCover) {
         const res = resolveCoverHit(hitCover, b.weapon, b.damageFactor);
-        const chipColor = hitCover.style === 'crystal_shield' ? '#00E5FF' : '#cbd5e1';
-        this.spawnParticles(coverPt.x, coverPt.y, res.coverDestroyed ? 20 : 9, chipColor, 260, 520);
+        const chipColor = getSkinConfig(b.skinId).palette.vfxSecondary;
+        this.spawnParticles(coverPt.x, coverPt.y, res.coverDestroyed ? 24 : 14, chipColor, 280, 520);
+        spawnSkinVFX('hit', { x: b.prevX, y: b.prevY }, coverPt, {
+          skinId: b.skinId,
+          overcharge: b.overcharge,
+        });
         audioEngine.playCoverImpact(res.coverDestroyed);
         if (res.coverDestroyed) {
           this.pushFeed('ที่กำบังพังทลาย', '#D4AF37');
@@ -1279,6 +1518,8 @@ export class SniperArenaEngine {
   private handleRoundWin(winner: Fighter, wasHeadshot: boolean): void {
     const loser = winner.side === 'player' ? this.enemy : this.player;
     loser.alive = false;
+    this.resetPlayerChargeState();
+    this.input.clearAll();
     winner.roundsWon++;
     winner.stats.kills++;
     loser.stats.deaths++;
@@ -1466,7 +1707,7 @@ export class SniperArenaEngine {
           aimAngle: f.aimAngle,
           animState: anim,
           aiming: f.aiming,
-          holdingBreath: f.holdingBreath,
+          holdingBreath: f.holdingBreath || (f.charging && f.chargeRatio >= 0.2),
           oneHandShotTimer: f.oneHandShotTimer,
           recoilKick: f.recoilKick,
           boltProgress: boltProg,
@@ -1479,7 +1720,7 @@ export class SniperArenaEngine {
           time: this.elapsed,
           showScopeGlint:
             f.alive &&
-            ((f.side === 'player' && f.aiming) ||
+            ((f.side === 'player' && (f.aiming || f.charging)) ||
               (f.side === 'enemy' && f.aiTelegraphTimer > 0.08)),
           expression:
             f.hitStagger > 0.2
@@ -1490,6 +1731,10 @@ export class SniperArenaEngine {
               ? 'celebrate'
               : 'focus',
           isEnemy: f.side === 'enemy',
+          gunSkinId:
+            f.side === 'player'
+              ? this.currentSkinId
+              : migrateGunSkinId(f.team.character.gunSkinId),
         },
         rim
       );
@@ -1497,6 +1742,19 @@ export class SniperArenaEngine {
       f.muzzleY = muzzle.muzzleY;
       f.ejectionX = muzzle.ejectionX;
       f.ejectionY = muzzle.ejectionY;
+
+      if (f.side === 'player' && f.alive) {
+        gunVfxEngine.renderContinuousWeaponAura(
+          ctx,
+          this.currentSkinId,
+          f.muzzleX,
+          f.muzzleY,
+          f.aimAngle,
+          f.aiming || f.charging,
+          f.holdingBreath || (f.charging && f.chargeRatio >= 0.25),
+          this.elapsed
+        );
+      }
 
       // Overhead crisp Broadcast Team Tag & tiny HP sliver for enemy
       if (f.alive) {
@@ -1515,19 +1773,26 @@ export class SniperArenaEngine {
         ctx.restore();
       }
 
-      // Muzzle Flash burst
+      // Muzzle Flash burst (themed to equipped AETHER-X9 gun skin!)
       if (f.muzzleFlash > 0.05) {
+        const activeSkinId: GunSkinId =
+          f.side === 'player'
+            ? this.currentSkinId
+            : migrateGunSkinId(f.team.character.gunSkinId);
+        const sCfg = getSkinConfig(activeSkinId);
         ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
         ctx.translate(f.muzzleX, f.muzzleY);
         ctx.rotate(f.aimAngle);
-        const r = 34 * f.muzzleFlash;
-        const mg = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 1.4);
-        mg.addColorStop(0, 'rgba(255,255,255,0.95)');
-        mg.addColorStop(0.35, 'rgba(255,224,130,0.85)');
-        mg.addColorStop(1, 'rgba(255,140,0,0)');
+        const r = (f.holdingBreath ? 62 : 44) * f.muzzleFlash;
+        const mg = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 1.5);
+        mg.addColorStop(0, '#FFFFFF');
+        mg.addColorStop(0.32, sCfg.beamColors[1]);
+        mg.addColorStop(0.68, sCfg.beamColors[2]);
+        mg.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.fillStyle = mg;
         ctx.beginPath();
-        ctx.ellipse(r * 0.6, 0, r * 1.5, r * 0.55, 0, 0, Math.PI * 2);
+        ctx.ellipse(r * 0.6, 0, r * 1.5, r * 0.58, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
@@ -1536,25 +1801,24 @@ export class SniperArenaEngine {
     drawWithReflection(this.enemy, '#ff6b6b');
     drawWithReflection(this.player, '#00E5FF');
 
-    // 7. Bullet Tracers
+    // 7. Bullet Tracers & Skin-Themed Projectiles
     for (const b of this.bullets) {
       if (!b.active || b.trail.length < 2) continue;
-      ctx.save();
-      ctx.strokeStyle = b.color;
-      ctx.lineWidth = b.weapon.soundProfile === 'cannon' ? 4.2 : 2.6;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(b.trail[0].x, b.trail[0].y);
-      for (let i = 1; i < b.trail.length; i++) {
-        ctx.lineTo(b.trail[i].x, b.trail[i].y);
-      }
-      ctx.stroke();
-      // White hot core
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      ctx.restore();
+      drawEquippedBulletEffects(
+        ctx,
+        b.skinId,
+        b.trail,
+        b.vx,
+        b.vy,
+        b.weapon,
+        this.elapsed,
+        b.color,
+        b.overcharge
+      );
     }
+
+    // 7b. World-Space Gun Skin VFX (Water Koi, Splash, Solar Tarot Cards, Muzzle Cones)
+    gunVfxEngine.renderWorldEffects(ctx, this.elapsed);
 
     // 8. Ejected Brass Shell Casings
     for (const c of this.casings) {
@@ -1635,14 +1899,14 @@ export class SniperArenaEngine {
       ctx.restore();
     }
 
-    // 13. Custom Tactical Sniper Crosshair at mouse pointer during active play
+    // 13. Custom Tactical Sniper Crosshair at mouse pointer during active play (clean reticle, no charge circle)
     if (this.phase === 'live' && this.input.hasPointerMoved) {
       const px = this.input.pointerScreenX;
       const py = this.input.pointerScreenY;
       const spread = this.player.holdingBreath ? 5 : this.player.aiming ? 9 : 16;
       ctx.save();
       ctx.translate(px, py);
-      ctx.strokeStyle = this.player.holdingBreath ? '#f0d77d' : '#00E5FF';
+      ctx.strokeStyle = this.player.holdingBreath || this.player.charging ? '#f0d77d' : '#00E5FF';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(-spread - 10, 0);
@@ -1748,6 +2012,8 @@ export class SniperArenaEngine {
           : 1,
       breath: Math.round(this.player.breath),
       holdingBreath: this.player.holdingBreath,
+      charging: this.player.charging,
+      chargeRatio: this.player.chargeRatio,
       dashCooldown: Math.min(1, this.player.dashCooldown / 1.05),
       weaponName: this.player.weapon.shortName,
       weaponId: this.player.weapon.id,
@@ -1761,6 +2027,10 @@ export class SniperArenaEngine {
       enemyStats: { ...this.enemy.stats },
       matchWinner: this.matchWinner,
       muted: audioEngine.getSettings().muted,
+      shots: getEconomyState().shots,
+      unlockedSkins: getEconomyState().unlockedSkins,
+      equippedSkinId: getEconomyState().equippedSkinId,
+      lastShotGain: getEconomyState().lastShotGain,
     });
   }
 }

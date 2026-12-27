@@ -348,6 +348,7 @@ export const DEFAULT_PLAYER_CHARACTER: CharacterConfig = {
   accessory: 'tactical_sleeve',
   weaponId: 'bolt_heavy',
   weaponSkin: 'chrome_sapphire',
+  gunSkinId: 'plasma',
 };
 
 export function createDefaultTeams(playerChar: CharacterConfig): TeamSpec[] {

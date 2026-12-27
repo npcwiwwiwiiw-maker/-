@@ -6,12 +6,14 @@ import {
   Play,
   RotateCcw,
   Shield,
+  Sparkles,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { audioEngine } from '../audio/sound';
 import type { HUDMatchSnapshot, MatchStatsSide, TeamSpec } from '../data/types';
 import { SniperArenaEngine } from '../engine/gameEngine';
+import { GunShopModal } from '../guns';
 import {
   ArcBreathGauge,
   DiamondActionCluster,
@@ -21,6 +23,7 @@ import {
   RibbonTag,
   RoundStepStrip,
   ShieldCrest,
+  ShotsCurrencyBadge,
 } from './TacticalUI';
 import { TeamLogo } from './TeamLogo';
 
@@ -55,9 +58,17 @@ export function MatchScreen({
   const engineRef = useRef<SniperArenaEngine | null>(null);
   const completeCbRef = useRef(onMatchComplete);
   completeCbRef.current = onMatchComplete;
+  const playerTeamRef = useRef(playerTeam);
+  playerTeamRef.current = playerTeam;
+  const enemyTeamRef = useRef(enemyTeam);
+  enemyTeamRef.current = enemyTeam;
 
   const [hud, setHud] = useState<HUDMatchSnapshot | null>(null);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
+  const [shopOpen, setShopOpen] = useState(false);
+  const [shotGainPop, setShotGainPop] = useState<number | null>(null);
+  const [shopNotice, setShopNotice] = useState<string | null>(null);
+  const lastSeenGainIdRef = useRef<number>(0);
 
   // Track independent multi-touch joystick pointers
   const moveStickRef = useRef<{ pointerId: number | null; startX: number; knobX: number }>({
@@ -79,7 +90,7 @@ export function MatchScreen({
     return () => window.removeEventListener('resize', updateTouch);
   }, []);
 
-  // Mount isolated 60Hz Canvas Engine once
+  // Mount isolated 60Hz Canvas Engine once per matchup (never tears down on live skin changes)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -87,8 +98,8 @@ export function MatchScreen({
 
     const engine = new SniperArenaEngine(
       canvas,
-      playerTeam,
-      enemyTeam,
+      playerTeamRef.current,
+      enemyTeamRef.current,
       bestOf,
       armorMode,
       {
@@ -103,18 +114,39 @@ export function MatchScreen({
       engine.destroy();
       engineRef.current = null;
     };
-  }, [playerTeam, enemyTeam, bestOf, armorMode]);
+  }, [playerTeam.id, enemyTeam.id, bestOf, armorMode]);
+
+  useEffect(() => {
+    if (!hud?.lastShotGain) return;
+    if (hud.lastShotGain.id === lastSeenGainIdRef.current) return;
+    lastSeenGainIdRef.current = hud.lastShotGain.id;
+    setShotGainPop(hud.lastShotGain.amount);
+    const timer = window.setTimeout(() => setShotGainPop(null), 1300);
+    return () => window.clearTimeout(timer);
+  }, [hud?.lastShotGain]);
+
+  useEffect(() => {
+    if (!shopNotice) return;
+    const timer = window.setTimeout(() => setShopNotice(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [shopNotice]);
+
+  const toggleShop = (nextOpen: boolean) => {
+    setShopOpen(nextOpen);
+    engineRef.current?.setModalPaused(nextOpen);
+  };
 
   const showTouch =
     showTouchMode === 'on' || (showTouchMode === 'auto' && isTouchDevice);
 
   const setTouchFlag = (
     key: 'crouch' | 'jump' | 'dash' | 'fire' | 'quickShot' | 'holdBreath' | 'reload' | 'aimingActive',
+    pointerId: number,
     val: boolean
   ) => {
     const eng = engineRef.current;
     if (!eng) return;
-    eng.input.touch[key] = val;
+    eng.input.setTouchButton(key, pointerId, val);
   };
 
   const formatTime = (sec: number) => {
@@ -269,7 +301,22 @@ export function MatchScreen({
                 </DiamondFrame>
               </div>
 
-              <div data-hud-interactive="true" className="pointer-events-auto flex flex-col sm:flex-row items-center gap-1.5 mt-1">
+              <div data-hud-interactive="true" className="pointer-events-auto flex flex-col sm:flex-row items-end sm:items-center gap-1.5 mt-1">
+                <ShotsCurrencyBadge shots={hud.shots} gainDelta={shotGainPop} compact />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="open-armory-btn"
+                  aria-label="เปิดร้านสกินปืน SKIN / ARMORY"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    toggleShop(true);
+                  }}
+                  className="h-9 px-2.5 flex items-center gap-1.5 bg-[#081229]/95 border border-[#38BDF8]/70 hover:bg-[#0F214C] hover:border-white text-white text-[11px] font-display font-bold tracking-wider chamfer-slant transition-colors whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#FDE68A]" />
+                  <span>SKIN / ARMORY</span>
+                </button>
                 <button
                   type="button"
                   tabIndex={-1}
@@ -336,14 +383,22 @@ export function MatchScreen({
               weaponName={hud.weaponName}
               stanceLabel={hud.stanceLabel}
               interactive={showTouch && hud.phase === 'live'}
-              onReload={(down) => setTouchFlag('reload', down)}
+              onReload={(pointerId, down) => setTouchFlag('reload', pointerId, down)}
             />
 
-            {/* Bottom-Center: Curved Arc Gauge + 3 Teardrop Status Nodes */}
-            <div className="hidden md:flex flex-col items-center">
+            {/* Bottom-Center: Curved Arc Gauge + 3 Teardrop Status Nodes (shown above touch pads on mobile while charging/holding breath) */}
+            <div
+              className={`${
+                hud.charging || hud.holdingBreath
+                  ? 'fixed left-1/2 -translate-x-1/2 bottom-[218px] md:static md:translate-x-0 flex scale-90 md:scale-100'
+                  : 'hidden md:flex'
+              } flex-col items-center`}
+            >
               <ArcBreathGauge
                 breathPct={hud.breath}
                 holdingBreath={hud.holdingBreath}
+                charging={Boolean(hud.charging)}
+                chargeRatio={hud.chargeRatio ?? 0}
                 dashReady={hud.dashCooldown <= 0.02}
                 aiming={hud.holdingBreath}
                 reloading={hud.reloading}
@@ -373,7 +428,7 @@ export function MatchScreen({
                 holdingBreath={hud.holdingBreath}
                 breathPct={hud.breath}
                 interactive={showTouch && hud.phase === 'live'}
-                onPress={(key, down) => setTouchFlag(key, down)}
+                onPress={(key, pointerId, down) => setTouchFlag(key, pointerId, down)}
               />
             </div>
           </div>
@@ -387,9 +442,16 @@ export function MatchScreen({
           className="fixed left-4 bottom-24 z-20 pointer-events-none"
         >
           <div
+            data-testid="touch-move-stick"
             className="pointer-events-auto relative w-28 h-28 rounded-full bg-[#060C1E]/75 border-2 border-[#38BDF8]/65 shadow-[0_0_20px_rgba(14,165,233,0.3)] flex items-center justify-center touch-none"
             onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
+              e.preventDefault();
+              e.stopPropagation();
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore capture errors
+              }
               moveStickRef.current = { pointerId: e.pointerId, startX: e.clientX, knobX: 0 };
             }}
             onPointerMove={(e) => {
@@ -400,6 +462,20 @@ export function MatchScreen({
               if (engineRef.current) engineRef.current.input.touch.moveX = dx / 40;
             }}
             onPointerUp={(e) => {
+              e.stopPropagation();
+              if (moveStickRef.current.pointerId !== e.pointerId) return;
+              moveStickRef.current = { pointerId: null, startX: 0, knobX: 0 };
+              setStickKnob(0);
+              if (engineRef.current) engineRef.current.input.touch.moveX = 0;
+            }}
+            onPointerCancel={(e) => {
+              e.stopPropagation();
+              if (moveStickRef.current.pointerId !== e.pointerId) return;
+              moveStickRef.current = { pointerId: null, startX: 0, knobX: 0 };
+              setStickKnob(0);
+              if (engineRef.current) engineRef.current.input.touch.moveX = 0;
+            }}
+            onLostPointerCapture={(e) => {
               if (moveStickRef.current.pointerId !== e.pointerId) return;
               moveStickRef.current = { pointerId: null, startX: 0, knobX: 0 };
               setStickKnob(0);
@@ -414,8 +490,28 @@ export function MatchScreen({
         </div>
       )}
 
+      {/* Skin / Armory Notice Toast */}
+      {shopNotice && (
+        <div className="pointer-events-none fixed top-20 right-4 z-[60] bg-[#081229]/95 border border-[#FDE68A]/70 text-[#FDE68A] text-xs font-bold px-3.5 py-2 chamfer-slant shadow-[0_8px_24px_rgba(0,0,0,0.65)]">
+          {shopNotice}
+        </div>
+      )}
+
+      {/* Skin / Armory Shop Modal (updates equipped gun & VFX live without page reload) */}
+      {hud && (
+        <GunShopModal
+          open={shopOpen}
+          shots={hud.shots}
+          unlockedSkins={hud.unlockedSkins}
+          equippedSkinId={hud.equippedSkinId}
+          weaponId={hud.weaponId}
+          onClose={() => toggleShop(false)}
+          onNotice={setShopNotice}
+        />
+      )}
+
       {/* Pause Modal (Reference Diamond-Crest Styling) */}
-      {hud && hud.phase === 'paused' && (
+      {hud && hud.phase === 'paused' && !shopOpen && (
         <div
           data-hud-interactive="true"
           className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4"

@@ -1,0 +1,1463 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AETHER-X9 | คลังแสงปืนสไนเปอร์พลังงาน 5 สกิน (SVG + VFX)</title>
+    <!-- Tailwind CSS สำหรับจัดเลย์เอาต์และ HUD -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- ฟอนต์ภาษาไทยแนวไซไฟ -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+Thai:wght@300;400;500;600;700&family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --accent: #00f0ff;
+            --accent-rgb: 0, 240, 255;
+            --accent-2: #0284c7;
+            --bg-center: #0c1d36;
+            --bg-mid: #060f1e;
+            --bg-edge: #03060d;
+            --pulse-speed: 2.8s;
+        }
+
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background: radial-gradient(ellipse at 50% 44%, var(--bg-center) 0%, var(--bg-mid) 52%, var(--bg-edge) 100%);
+            font-family: 'Prompt', 'Noto Sans Thai', sans-serif;
+            color: #e6f4ff;
+            width: 100vw;
+            height: 100vh;
+            transition: background 0.7s ease;
+        }
+
+        .font-mono-tech {
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        /* ตารางพื้นหลังคลังแสงไซไฟพร้อมแสงสะท้อน */
+        .armory-grid {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 1;
+            background-image:
+                linear-gradient(rgba(var(--accent-rgb), 0.045) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(var(--accent-rgb), 0.045) 1px, transparent 1px);
+            background-size: 46px 46px;
+            mask-image: radial-gradient(ellipse at 50% 48%, rgba(0, 0, 0, 0.75) 0%, transparent 74%);
+            transition: background-image 0.6s ease;
+        }
+
+        .floor-glow {
+            position: fixed;
+            bottom: -10vh;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 85vw;
+            height: 36vh;
+            background: radial-gradient(ellipse at center, rgba(var(--accent-rgb), 0.16) 0%, transparent 70%);
+            pointer-events: none;
+            z-index: 2;
+            transition: background 0.6s ease;
+        }
+
+        #vfx-canvas {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            pointer-events: none;
+            z-index: 15;
+        }
+
+        /* เวทีแสดงผลปืน 3D */
+        #stage-container {
+            position: fixed;
+            inset: 0;
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            perspective: 1400px;
+            padding: 1rem 1rem 8.5rem 1rem;
+        }
+
+        #rifle-rig {
+            width: min(95vw, 1240px);
+            max-height: 62vh;
+            aspect-ratio: 1200 / 450;
+            transform-style: preserve-3d;
+            will-change: transform;
+            position: relative;
+        }
+
+        /* แอนิเมชันแรงถีบเมื่อยิง */
+        #recoil-layer {
+            width: 100%;
+            height: 100%;
+            transform-origin: center center;
+            transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        #recoil-layer.recoiling {
+            transform: translate3d(-32px, -5px, 0) rotate(-2deg);
+            transition: transform 0.045s cubic-bezier(0.1, 0.9, 0.2, 1);
+        }
+
+        #sniper-svg {
+            width: 100%;
+            height: 100%;
+            display: block;
+            overflow: visible;
+            filter: drop-shadow(0 24px 32px rgba(0, 0, 0, 0.85));
+        }
+
+        /* แสงกวาดตอนเปลี่ยนสกิน (Energy-Sweep Transition) */
+        #skin-sweep-flash {
+            position: fixed;
+            inset: 0;
+            z-index: 25;
+            pointer-events: none;
+            opacity: 0;
+            background: linear-gradient(105deg, transparent 25%, rgba(var(--accent-rgb), 0.45) 48%, rgba(255, 255, 255, 0.85) 50%, rgba(var(--accent-rgb), 0.45) 52%, transparent 75%);
+            transform: translateX(-100%);
+        }
+
+        #skin-sweep-flash.sweeping {
+            animation: energySweep 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        @keyframes energySweep {
+            0% { opacity: 0; transform: translateX(-85%); }
+            25% { opacity: 1; }
+            100% { opacity: 0; transform: translateX(85%); }
+        }
+
+        /* แอนิเมชันแกนพลังงานและท่อนำแสง */
+        @keyframes corePulse {
+            0%, 100% { opacity: 0.82; transform: scale(1); }
+            50% { opacity: 1; transform: scale(1.045); }
+        }
+        .core-pulse {
+            transform-box: fill-box;
+            transform-origin: center;
+            animation: corePulse var(--pulse-speed) ease-in-out infinite;
+        }
+
+        @keyframes flowDash {
+            0% { stroke-dashoffset: 48; }
+            100% { stroke-dashoffset: 0; }
+        }
+        .energy-flow {
+            stroke-dasharray: 10 14;
+            animation: flowDash 1.5s linear infinite;
+        }
+
+        body.overcharge {
+            --pulse-speed: 0.75s;
+        }
+        body.overcharge .energy-flow {
+            animation-duration: 0.4s;
+        }
+        body.overcharge #sniper-svg {
+            filter: drop-shadow(0 24px 36px rgba(0, 0, 0, 0.85)) drop-shadow(0 0 18px rgba(var(--accent-rgb), 0.45));
+        }
+
+        /* สไตล์กระจก HUD */
+        .hud-glass {
+            background: rgba(7, 14, 26, 0.72);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(var(--accent-rgb), 0.26);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+            transition: border-color 0.45s ease, box-shadow 0.45s ease;
+        }
+
+        .skin-btn {
+            transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            background: rgba(15, 23, 42, 0.65);
+        }
+        .skin-btn:hover {
+            transform: translateY(-2px);
+            border-color: rgba(255, 255, 255, 0.32);
+        }
+        .skin-btn.active {
+            background: rgba(var(--accent-rgb), 0.18);
+            border-color: var(--accent);
+            box-shadow: 0 0 18px rgba(var(--accent-rgb), 0.35), inset 0 0 12px rgba(var(--accent-rgb), 0.18);
+            color: #ffffff;
+        }
+
+        .action-btn {
+            transition: all 0.2s ease;
+            border: 1px solid rgba(var(--accent-rgb), 0.28);
+            background: rgba(12, 22, 38, 0.78);
+        }
+        .action-btn:hover {
+            border-color: var(--accent);
+            box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.3);
+            transform: translateY(-1px);
+        }
+        .action-btn:active {
+            transform: scale(0.97);
+        }
+        .action-btn.active-toggle {
+            background: rgba(var(--accent-rgb), 0.22);
+            border-color: var(--accent);
+            color: #ffffff;
+            box-shadow: 0 0 16px rgba(var(--accent-rgb), 0.4);
+        }
+
+        .fire-btn {
+            background: linear-gradient(135deg, var(--accent), var(--accent-2));
+            color: #040914;
+            box-shadow: 0 0 22px rgba(var(--accent-rgb), 0.48);
+            transition: all 0.2s ease;
+        }
+        .fire-btn:hover {
+            filter: brightness(1.12);
+            box-shadow: 0 0 30px rgba(var(--accent-rgb), 0.72);
+            transform: translateY(-1px);
+        }
+        .fire-btn:active {
+            transform: scale(0.96);
+        }
+
+        /* Toast แจ้งเตือน */
+        #toast {
+            position: fixed;
+            top: 1.25rem;
+            left: 50%;
+            transform: translateX(-50%) translateY(-16px);
+            opacity: 0;
+            pointer-events: none;
+            z-index: 60;
+            transition: all 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        #toast.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+    </style>
+</head>
+<body>
+    <!-- พื้นหลังคลังแสงและแสงสะท้อนพื้น -->
+    <div class="armory-grid"></div>
+    <div class="floor-glow"></div>
+
+    <!-- แสงกวาดเวลาสลับสกิน -->
+    <div id="skin-sweep-flash"></div>
+
+    <!-- Toast แจ้งเตือน (ไม่ใช้ alert) -->
+    <div id="toast" class="hud-glass px-5 py-2.5 rounded-full text-xs sm:text-sm text-white flex items-center gap-2.5">
+        <span class="w-2 h-2 rounded-full" style="background: var(--accent); box-shadow: 0 0 8px var(--accent);"></span>
+        <span id="toast-msg">ดำเนินการสำเร็จ</span>
+    </div>
+
+    <!-- ส่วนหัว HUD มุมซ้ายบน -->
+    <header class="fixed top-3 left-3 sm:top-5 sm:left-6 z-30 pointer-events-none">
+        <div class="hud-glass rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3">
+            <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full animate-pulse" style="background: var(--accent); box-shadow: 0 0 10px var(--accent);"></span>
+                <span class="font-mono-tech text-[10px] sm:text-[11px] tracking-[0.2em] uppercase" style="color: var(--accent);">AETHER-X9 ARMORY</span>
+            </div>
+            <h1 id="hud-skin-title" class="text-sm sm:text-lg font-semibold text-white mt-0.5">พลาสมาต้นแบบ (Default Plasma)</h1>
+            <p id="hud-skin-desc" class="text-[11px] text-slate-300/80 hidden sm:block">โครงสร้างโลหะรมดำ • แกนพลาสมาไอซ์ไซแอน • ลำแสงเรลกันความเร็วสูง</p>
+        </div>
+    </header>
+
+    <!-- ปุ่มส่งออก SVG มุมขวาบน -->
+    <div class="fixed top-3 right-3 sm:top-5 sm:right-6 z-30 flex items-center gap-2">
+        <button id="btn-copy-svg" class="action-btn rounded-xl px-3 py-2 text-xs text-slate-100 flex items-center gap-1.5 cursor-pointer" title="คัดลอกโค้ด SVG สกินปัจจุบัน">
+            <svg class="w-3.5 h-3.5" style="color: var(--accent);" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+            <span class="hidden sm:inline">คัดลอก SVG</span>
+        </button>
+        <button id="btn-download-svg" class="action-btn rounded-xl px-3 py-2 text-xs text-slate-100 flex items-center gap-1.5 cursor-pointer" title="ดาวน์โหลดไฟล์ SVG สกินปัจจุบัน">
+            <svg class="w-3.5 h-3.5" style="color: var(--accent);" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>
+            <span class="hidden sm:inline">ดาวน์โหลด SVG</span>
+        </button>
+    </div>
+
+    <!-- เวทีแสดงผลปืนสไนเปอร์ SVG -->
+    <main id="stage-container">
+        <div id="rifle-rig">
+            <div id="recoil-layer">
+                <!-- ======================================================================= -->
+                <!-- HIGH-DETAIL ORGANIC NON-GEOMETRIC SCI-FI SNIPER RIFLE SVG (1200 x 450)  -->
+                <!-- ======================================================================= -->
+                <svg id="sniper-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 450" width="1200" height="450">
+                    <defs>
+                        <!-- ฟิลเตอร์แสงเรืองหลักแบบหลายชั้น -->
+                        <filter id="energy-glow" x="-40%" y="-40%" width="180%" height="180%">
+                            <feGaussianBlur in="SourceGraphic" stdDeviation="2.2" result="b1" />
+                            <feGaussianBlur in="SourceGraphic" stdDeviation="6.5" result="b2" />
+                            <feGaussianBlur in="SourceGraphic" stdDeviation="14" result="b3" />
+                            <feMerge>
+                                <feMergeNode in="b3" />
+                                <feMergeNode in="b2" />
+                                <feMergeNode in="b1" />
+                                <feMergeNode in="SourceGraphic" />
+                            </feMerge>
+                        </filter>
+
+                        <filter id="soft-glow" x="-30%" y="-30%" width="160%" height="160%">
+                            <feGaussianBlur in="SourceGraphic" stdDeviation="3" result="b" />
+                            <feMerge>
+                                <feMergeNode in="b" />
+                                <feMergeNode in="SourceGraphic" />
+                            </feMerge>
+                        </filter>
+
+                        <!-- ฟิลเตอร์พื้นผิวโลหะปัดเงาแบบออร์แกนิก -->
+                        <filter id="brushed-surface" x="0%" y="0%" width="100%" height="100%">
+                            <feTurbulence type="fractalNoise" baseFrequency="0.02 0.42" numOctaves="3" seed="11" result="noise" />
+                            <feColorMatrix type="matrix" values="0.22 0 0 0 0.04  0 0.24 0 0 0.05  0 0 0.28 0 0.06  0 0 0 0.16 0" in="noise" result="cNoise" />
+                            <feComposite operator="in" in="cNoise" in2="SourceGraphic" result="clipNoise" />
+                            <feBlend mode="overlay" in="clipNoise" in2="SourceGraphic" />
+                        </filter>
+
+                        <!-- เฉดสีตัวถังหลัก (อัปเดตอัตโนมัติตามสกิน) -->
+                        <linearGradient id="grad-chassis" x1="0%" y1="0%" x2="0%" y2="100%">
+                            <stop id="chassis-s0" offset="0%" stop-color="#4e5c70" />
+                            <stop id="chassis-s1" offset="22%" stop-color="#2c3544" />
+                            <stop id="chassis-s2" offset="68%" stop-color="#151b26" />
+                            <stop id="chassis-s3" offset="100%" stop-color="#0b0f17" />
+                        </linearGradient>
+
+                        <linearGradient id="grad-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+                            <stop id="dark-s0" offset="0%" stop-color="#313b4b" />
+                            <stop id="dark-s1" offset="48%" stop-color="#161c26" />
+                            <stop id="dark-s2" offset="100%" stop-color="#090c12" />
+                        </linearGradient>
+
+                        <linearGradient id="grad-accent-metal" x1="0%" y1="0%" x2="0%" y2="100%">
+                            <stop id="metal-s0" offset="0%" stop-color="#263040" />
+                            <stop id="metal-s1" offset="26%" stop-color="#6d7f96" />
+                            <stop id="metal-s2" offset="54%" stop-color="#2a3444" />
+                            <stop id="metal-s3" offset="100%" stop-color="#0d121a" />
+                        </linearGradient>
+
+                        <linearGradient id="grad-rim" x1="0%" y1="0%" x2="100%" y2="0%">
+                            <stop id="rim-s0" offset="0%" stop-color="#ffffff" stop-opacity="0.08" />
+                            <stop id="rim-s1" offset="45%" stop-color="#e0f7ff" stop-opacity="0.72" />
+                            <stop id="rim-s2" offset="100%" stop-color="#ffffff" stop-opacity="0.1" />
+                        </linearGradient>
+
+                        <!-- เฉดสีพลังงานหลัก (อัปเดตอัตโนมัติตามสกิน) -->
+                        <radialGradient id="grad-core-radial" cx="50%" cy="50%" r="50%">
+                            <stop id="core-s0" offset="0%" stop-color="#ffffff" />
+                            <stop id="core-s1" offset="32%" stop-color="#80f8ff" />
+                            <stop id="core-s2" offset="68%" stop-color="#00f0ff" />
+                            <stop id="core-s3" offset="100%" stop-color="#0284c7" stop-opacity="0" />
+                        </radialGradient>
+
+                        <linearGradient id="grad-energy-bar" x1="0%" y1="0%" x2="0%" y2="100%">
+                            <stop id="ebar-s0" offset="0%" stop-color="#ffffff" />
+                            <stop id="ebar-s1" offset="38%" stop-color="#00f0ff" />
+                            <stop id="ebar-s2" offset="100%" stop-color="#0369a1" />
+                        </linearGradient>
+
+                        <linearGradient id="grad-lens" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop id="lens-s0" offset="0%" stop-color="#ffffff" />
+                            <stop id="lens-s1" offset="35%" stop-color="#00f0ff" />
+                            <stop id="lens-s2" offset="100%" stop-color="#082f49" />
+                        </linearGradient>
+
+                        <radialGradient id="grad-back-aura" cx="50%" cy="50%" r="50%">
+                            <stop id="aura-s0" offset="0%" stop-color="#00f0ff" stop-opacity="0.24" />
+                            <stop id="aura-s1" offset="60%" stop-color="#0284c7" stop-opacity="0.06" />
+                            <stop id="aura-s2" offset="100%" stop-color="#000000" stop-opacity="0" />
+                        </radialGradient>
+
+                        <!-- เฉดสีพิเศษสำหรับซากุระและคริสตัล -->
+                        <linearGradient id="grad-gold-trim" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stop-color="#fff0c2" />
+                            <stop offset="45%" stop-color="#e8b96a" />
+                            <stop offset="100%" stop-color="#a86d35" />
+                        </linearGradient>
+
+                        <linearGradient id="grad-ice-shard" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
+                            <stop offset="45%" stop-color="#7df9ff" stop-opacity="0.72" />
+                            <stop offset="100%" stop-color="#0284c7" stop-opacity="0.45" />
+                        </linearGradient>
+                    </defs>
+
+                    <!-- แสงออร่าด้านหลังตัวปืน -->
+                    <path d="M 160 225 C 240 120, 920 120, 1080 225 C 920 330, 240 330, 160 225 Z" fill="url(#grad-back-aura)" />
+
+                    <!-- ================================================================= -->
+                    <!-- 7. LONG FLUTED HEAVY PRECISION BARREL & MUZZLE BRAKE (x: 930-1158)-->
+                    <!-- ================================================================= -->
+                    <g id="part-barrel">
+                        <!-- ลำกล้องเหล็กหนักเซาะร่อง -->
+                        <path d="M 935 204 C 976 204, 1022 205, 1064 206 L 1064 227 C 1022 228, 976 229, 935 229 Z"
+                              fill="url(#grad-accent-metal)" filter="url(#brushed-surface)" />
+                        <!-- บล็อกแก๊สแบบโค้งมน (Contoured Gas Block) -->
+                        <path d="M 946 196 C 958 195, 974 196, 982 201 L 982 234 C 974 239, 958 240, 946 238 C 942 226, 942 208, 946 196 Z"
+                              fill="url(#grad-dark)" stroke="url(#grad-rim)" stroke-width="0.6" />
+                        <!-- ร่องเซาะลำกล้องพร้อมเส้นพลังงานเรืองแสง -->
+                        <path d="M 988 213 C 1012 213, 1036 213.5, 1056 214 C 1058 214, 1058 219, 1056 219 C 1036 219.5, 1012 220, 988 220 C 985 220, 985 213, 988 213 Z"
+                              fill="#06090f" />
+                        <path class="skin-stroke" d="M 990 216.5 C 1012 216.5, 1035 216.5, 1054 216.5" stroke="#00f0ff" stroke-width="1.6" stroke-linecap="round" filter="url(#soft-glow)" />
+
+                        <!-- ปลอกลดแรงสะท้อนปลายลำกล้องแบบดุดัน (Sculpted Multi-Port Muzzle Brake) -->
+                        <path d="M 1062 202
+                                 C 1078 198, 1106 197, 1134 198
+                                 C 1144 199, 1152 203, 1156 210
+                                 C 1158 214, 1158 219, 1156 223
+                                 C 1152 230, 1144 234, 1134 235
+                                 C 1106 236, 1078 235, 1062 231 Z"
+                              fill="url(#grad-chassis)" stroke="url(#grad-rim)" stroke-width="0.9" filter="url(#brushed-surface)" />
+                        <!-- ช่องระบายแก๊สเฉียง 3 ช่อง -->
+                        <g filter="url(#energy-glow)">
+                            <path class="skin-fill" d="M 1078 208 C 1082 207, 1087 207, 1090 208 L 1084 225 C 1080 226, 1075 226, 1072 225 Z" fill="#00f0ff" opacity="0.9" />
+                            <path class="skin-fill" d="M 1100 207 C 1104 206, 1109 206, 1112 207 L 1106 226 C 1102 227, 1097 227, 1094 226 Z" fill="#00f0ff" opacity="0.94" />
+                            <path class="skin-fill" d="M 1122 207 C 1126 206, 1131 206, 1134 207 L 1128 226 C 1124 227, 1119 227, 1116 226 Z" fill="#ffffff" opacity="0.96" />
+                        </g>
+                        <!-- แสงพลาสมาปากลำกล้อง -->
+                        <path class="skin-fill" d="M 1155 208 C 1160 212, 1160 221, 1155 225 C 1153 221, 1153 212, 1155 208 Z" fill="#ffffff" filter="url(#energy-glow)" />
+                    </g>
+
+                    <!-- ================================================================= -->
+                    <!-- 6. TAPERED VENTILATED HANDGUARD & FOLDED BIPOD (x: 642-955)       -->
+                    <!-- ================================================================= -->
+                    <g id="part-handguard">
+                        <!-- ขาทรายพับเก็บใต้ประกับลำกล้อง (Sleek Folded Tactical Bipod) -->
+                        <path d="M 874 246 C 888 246, 904 246, 914 250 C 917 254, 915 262, 908 265 L 876 264 C 871 261, 870 251, 874 246 Z"
+                              fill="url(#grad-dark)" stroke="url(#grad-rim)" stroke-width="0.6" />
+                        <path d="M 892 259 C 852 267, 796 273, 738 276 C 728 277, 722 274, 720 269 C 719 264, 724 260, 734 259 C 790 257, 842 253, 886 250 Z"
+                              fill="url(#grad-accent-metal)" stroke="url(#grad-rim)" stroke-width="0.5" />
+                        <path d="M 720 262 C 712 263, 708 266, 708 271 C 708 276, 714 279, 722 278 C 725 275, 725 265, 720 262 Z"
+                              fill="url(#grad-dark)" />
+
+                        <!-- โครงประกับลำกล้องเรียว (Tapered Ventilated Handguard) -->
+                        <path d="M 644 184
+                                 C 722 182, 826 185, 924 191
+                                 C 940 192, 950 197, 954 205
+                                 C 956 212, 956 223, 953 231
+                                 C 947 241, 934 247, 912 249
+                                 C 838 255, 742 259, 644 260 Z"
+                              fill="url(#grad-chassis)" stroke="url(#grad-rim)" stroke-width="0.9" filter="url(#brushed-surface)" />
+
+                        <!-- รางบนแบบลบเหลี่ยม (Top Rail Contours) -->
+                        <path d="M 650 182 C 726 180, 824 183, 918 189 C 930 190, 938 194, 942 200 L 908 204 C 824 202, 734 201, 650 202 Z"
+                              fill="url(#grad-dark)" stroke="url(#grad-rim)" stroke-width="0.6" />
+
+                        <!-- ช่องเว้าด้านข้างและช่องระบายความร้อนเรืองแสง 6 ช่อง -->
+                        <path d="M 672 208 C 740 207, 838 208, 916 210 C 922 211, 924 218, 920 224 C 915 230, 906 232, 894 233 C 824 235, 740 237, 672 236 C 665 235, 663 227, 664 219 C 665 212, 668 208, 672 208 Z"
+                              fill="#060a12" />
+                        <g filter="url(#energy-glow)">
+                            <path class="skin-fill core-pulse" d="M 684 212 L 700 212 L 692 231 L 676 231 Z" fill="#00f0ff" opacity="0.9" />
+                            <path class="skin-fill core-pulse" d="M 720 212 L 736 212 L 728 231 L 712 231 Z" fill="#00f0ff" opacity="0.92" />
+                            <path class="skin-fill core-pulse" d="M 756 212 L 772 212 L 764 230 L 748 230 Z" fill="#00f0ff" opacity="0.94" />
+                            <path class="skin-fill core-pulse" d="M 792 212 L 808 212 L 800 229 L 784 229 Z" fill="#00f0ff" opacity="0.95" />
+                            <path class="skin-fill core-pulse" d="M 828 213 L 844 213 L 836 229 L 820 229 Z" fill="#00f0ff" opacity="0.96" />
+                            <path class="skin-fill core-pulse" d="M 864 213 L 880 213 L 872 228 L 856 228 Z" fill="#ffffff" opacity="0.96" />
+                        </g>
+
+                        <!-- ท่อนำพลังงานเรืองแสงวิ่งไปด้านหน้า -->
+                        <path class="skin-stroke" d="M 648 245 C 736 244, 832 241, 922 236" fill="none" stroke="#00f0ff" stroke-width="2" opacity="0.55" filter="url(#soft-glow)" />
+                        <path class="skin-stroke energy-flow" d="M 648 245 C 736 244, 832 241, 922 236" fill="none" stroke="#ffffff" stroke-width="1.2" filter="url(#soft-glow)" />
+                    </g>
+
+                    <!-- ================================================================= -->
+                    <!-- 4. SLIGHTLY CURVED FUTURISTIC MAGAZINE (x: 492-592, y: 260-388)   -->
+                    <!-- ================================================================= -->
+                    <g id="part-magazine">
+                        <path d="M 502 262
+                                 L 580 260
+                                 C 584 298, 588 336, 594 372
+                                 C 595 378, 590 383, 582 384
+                                 C 556 387, 530 386, 510 382
+                                 C 504 380, 501 376, 501 370
+                                 C 501 334, 501 298, 502 262 Z"
+                              fill="url(#grad-dark)" stroke="url(#grad-rim)" stroke-width="0.85" filter="url(#brushed-surface)" />
+                        <!-- สันนูนเสริมโครงสร้าง -->
+                        <path d="M 518 268 C 518 302, 519 336, 522 374" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2.5" stroke-linecap="round" />
+                        <path d="M 566 266 C 569 300, 572 335, 577 372" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2.5" stroke-linecap="round" />
+                        <!-- ช่องเกจพลังงานแบบแบ่งปล้องเรืองแสง -->
+                        <path d="M 536 282 C 542 281, 548 281, 553 282 C 556 308, 558 334, 561 360 C 555 361, 549 361, 543 360 C 540 334, 538 308, 536 282 Z" fill="#050910" />
+                        <g filter="url(#energy-glow)">
+                            <path d="M 540 288 L 550 288 L 551 300 L 541 300 Z" fill="url(#grad-energy-bar)" class="core-pulse" />
+                            <path d="M 541 305 L 551 305 L 553 317 L 542 317 Z" fill="url(#grad-energy-bar)" class="core-pulse" />
+                            <path d="M 543 322 L 553 322 L 555 334 L 544 334 Z" fill="url(#grad-energy-bar)" class="core-pulse" />
+                            <path d="M 545 339 L 555 339 L 557 353 L 546 353 Z" fill="#ffffff" class="core-pulse" />
+                        </g>
+                    </g>
+
+                    <!-- ================================================================= -->
+                    <!-- 2. CONTOURED TACTICAL PISTOL GRIP & TRIGGER (x: 328-496)          -->
+                    <!-- ================================================================= -->
+                    <g id="part-grip">
+                        <!-- โกร่งไกปืนโค้ง -->
+                        <path d="M 416 266 C 421 294, 432 310, 449 313 C 468 316, 484 307, 494 288 L 501 264 L 487 264 C 480 284, 470 298, 452 299 C 438 299, 430 285, 426 266 Z"
+                              fill="url(#grad-chassis)" stroke="url(#grad-rim)" stroke-width="0.7" />
+                        <!-- ไกปืนโค้ง -->
+                        <path d="M 460 265 C 458 277, 455 287, 448 293 C 446 295, 450 297, 453 294 C 461 288, 466 277, 468 265 Z"
+                              fill="url(#grad-accent-metal)" />
+                        <!-- ด้ามจับปืนโค้งรับฝ่ามือ -->
+                        <path d="M 372 258
+                                 C 389 260, 410 263, 420 268
+                                 C 416 285, 408 298, 404 310
+                                 C 400 325, 399 344, 403 367
+                                 C 404 374, 399 380, 391 382
+                                 C 376 386, 355 387, 342 383
+                                 C 335 381, 333 376, 335 368
+                                 C 342 343, 349 316, 356 291
+                                 C 360 278, 365 266, 372 258 Z"
+                              fill="url(#grad-dark)" stroke="url(#grad-rim)" stroke-width="0.85" />
+                        <!-- ร่องกันลื่นแบบออร์แกนิก -->
+                        <g stroke="rgba(255,255,255,0.14)" stroke-width="1.4" stroke-linecap="round">
+                            <path d="M 362 298 C 374 300, 386 303, 395 307" />
+                            <path d="M 358 312 C 370 314, 382 317, 392 321" />
+                            <path d="M 354 326 C 367 328, 380 331, 391 335" />
+                            <path d="M 350 340 C 364 342, 378 345, 391 349" />
+                            <path d="M 347 354 C 362 356, 377 359, 392 362" />
+                        </g>
+                    </g>
+
+                    <!-- ================================================================= -->
+                    <!-- 1. SKELETAL ERGONOMIC STOCK & CHEEK REST (x: 68-378)              -->
+                    <!-- ================================================================= -->
+                    <g id="part-stock">
+                        <!-- โครงพานท้ายเจาะโปร่งแบบเส้นโค้งออร์แกนิก -->
+                        <path d="M 96 216
+                                 C 130 204, 192 197, 266 197
+                                 C 308 197, 344 202, 376 206
+                                 L 372 266
+                                 C 344 271, 316 286, 292 309
+                                 C 274 327, 254 340, 224 345
+                                 C 178 352, 128 350, 94 344
+                                 C 87 342, 83 336, 83 328
+                                 C 83 290, 86 252, 90 222
+                                 C 91 219, 93 217, 96 216 Z
+                                 M 130 259
+                                 C 128 284, 128 304, 132 317
+                                 C 160 321, 196 321, 226 316
+                                 C 249 311, 266 294, 282 274
+                                 C 287 267, 284 259, 273 257
+                                 C 228 252, 174 252, 137 254
+                                 C 132 254, 130 256, 130 259 Z"
+                              fill="url(#grad-chassis)" fill-rule="evenodd" stroke="url(#grad-rim)" stroke-width="0.95" filter="url(#brushed-surface)" />
+                        <!-- เส้นแสงขอบในช่องเจาะพานท้าย -->
+                        <path class="skin-stroke" d="M 138 260 C 178 258, 226 258, 270 262" fill="none" stroke="#00f0ff" stroke-width="1.3" opacity="0.85" filter="url(#soft-glow)" />
+                        <!-- ที่รองแก้มปรับระดับแบบยกสูง -->
+                        <path d="M 120 206
+                                 C 152 192, 214 188, 264 192
+                                 C 278 194, 287 201, 288 211
+                                 C 289 219, 284 225, 274 226
+                                 C 222 228, 166 229, 123 227
+                                 C 114 226, 113 211, 120 206 Z"
+                              fill="url(#grad-dark)" stroke="url(#grad-rim)" stroke-width="0.85" />
+                        <!-- แผ่นยางรองบ่าโค้ง -->
+                        <path d="M 94 215 C 85 216, 78 219, 76 228 C 72 260, 71 296, 74 332 C 76 340, 83 345, 94 345 C 97 345, 99 340, 98 334 C 95 296, 96 259, 100 223 C 101 218, 98 215, 94 215 Z"
+                              fill="url(#grad-dark)" stroke="url(#grad-rim)" stroke-width="0.7" />
+                    </g>
+
+                    <!-- ================================================================= -->
+                    <!-- 3. SCULPTED RECEIVER & PLASMA ENERGY CORE CHAMBER (x: 368-660)    -->
+                    <!-- ================================================================= -->
+                    <g id="part-receiver">
+                        <!-- โครงเกราะลำตัวหลักบน-ล่าง -->
+                        <path d="M 372 198
+                                 C 394 183, 430 177, 474 177
+                                 L 642 179
+                                 C 653 179, 658 186, 658 196
+                                 L 656 258
+                                 C 654 266, 648 269, 637 269
+                                 L 582 269
+                                 C 554 271, 518 272, 492 270
+                                 L 416 270
+                                 C 396 270, 381 267, 369 260
+                                 C 364 241, 366 218, 372 198 Z"
+                              fill="url(#grad-chassis)" stroke="url(#grad-rim)" stroke-width="1" filter="url(#brushed-surface)" />
+                        <!-- แผ่นเกราะทับซ้อนด้านบน -->
+                        <path d="M 388 190 C 418 182, 456 180, 498 180 L 646 182 L 642 196 L 480 196 C 442 196, 410 199, 388 208 Z"
+                              fill="url(#grad-dark)" stroke="url(#grad-rim)" stroke-width="0.65" />
+
+                        <!-- เบ้าแกนพลังงานพลาสมา (Energy Core Chamber) -->
+                        <path class="skin-stroke" d="M 472 203
+                                 C 498 198, 554 198, 582 203
+                                 C 590 205, 595 213, 595 223
+                                 C 595 234, 590 242, 580 245
+                                 C 552 250, 498 250, 472 245
+                                 C 462 242, 457 234, 457 223
+                                 C 457 213, 462 205, 472 203 Z"
+                              fill="#040812" stroke="#00f0ff" stroke-width="1.2" stroke-opacity="0.7" />
+
+                        <!-- แกนพลังงานเรืองแสงพร้อมเส้นใยพลังงานภายใน -->
+                        <g id="core-glow-group" class="core-pulse" filter="url(#energy-glow)">
+                            <path d="M 468 223 C 482 208, 504 205, 526 205 C 548 205, 570 208, 584 223 C 570 238, 548 241, 526 241 C 504 241, 482 238, 468 223 Z"
+                                  fill="url(#grad-core-radial)" />
+                            <path d="M 484 223 C 496 216, 512 214, 526 214 C 540 214, 556 216, 568 223 C 556 230, 540 232, 526 232 C 512 232, 496 230, 484 223 Z"
+                                  fill="#ffffff" />
+                        </g>
+
+                        <!-- ซี่โครงโลหะกักเก็บพลังงาน -->
+                        <g fill="url(#grad-dark)" stroke="url(#grad-rim)" stroke-width="0.55">
+                            <path d="M 494 200 C 499 200, 502 200, 505 200 L 500 247 C 497 247, 493 247, 489 247 Z" />
+                            <path d="M 524 199 C 529 199, 532 199, 535 199 L 530 248 C 527 248, 523 248, 519 248 Z" />
+                            <path d="M 554 200 C 559 200, 562 200, 565 200 L 560 247 C 557 247, 553 247, 549 247 Z" />
+                        </g>
+
+                        <!-- เส้นใยพลังงานไหลผ่านแกนกลาง (อัปเดตด้วย JS) -->
+                        <path id="core-filament" class="skin-stroke" d="M 474 223 L 500 216 L 526 229 L 554 218 L 578 223" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" filter="url(#energy-glow)" />
+
+                        <!-- เส้นวงจรพลังงานพื้นฐานบนตัวถัง -->
+                        <g class="skin-stroke" fill="none" stroke="#00f0ff" stroke-width="1.15" stroke-linecap="round" filter="url(#soft-glow)" opacity="0.85">
+                            <path d="M 388 229 L 420 229 L 434 219 L 453 219" />
+                            <path d="M 398 242 L 432 242 L 446 234 L 456 234" />
+                            <path d="M 598 219 L 622 219 L 636 210 L 652 210" />
+                            <path d="M 598 235 L 626 235 L 639 245 L 652 245" />
+                        </g>
+                    </g>
+
+                    <!-- ================================================================= -->
+                    <!-- 5. SLEEK SNIPER OPTIC SCOPE & CANTILEVERED MOUNTS (x: 374-678)    -->
+                    <!-- ================================================================= -->
+                    <g id="part-scope">
+                        <!-- รางยึดกล้องและขาแหวนคู่แบบแอโรไดนามิก -->
+                        <path d="M 414 172 C 468 170, 564 170, 622 172 L 628 180 L 408 180 Z" fill="url(#grad-dark)" />
+                        <path d="M 454 148 L 480 148 L 476 174 L 458 174 Z" fill="url(#grad-chassis)" stroke="url(#grad-rim)" stroke-width="0.65" />
+                        <path d="M 560 148 L 586 148 L 582 174 L 564 174 Z" fill="url(#grad-chassis)" stroke="url(#grad-rim)" stroke-width="0.65" />
+
+                        <!-- ท่อกล้องเล็งหลัก -->
+                        <path d="M 436 114 L 598 114 L 598 140 L 436 140 Z" fill="url(#grad-accent-metal)" />
+                        <!-- เลนส์ตาด้านหลังแบบผายออก -->
+                        <path d="M 382 106 C 398 104, 417 106, 436 112 L 436 142 C 417 148, 398 150, 382 148 C 377 141, 377 113, 382 106 Z"
+                              fill="url(#grad-accent-metal)" stroke="url(#grad-rim)" stroke-width="0.75" />
+                        <!-- กระบอกเลนส์หน้าและบังแดดเฉียง -->
+                        <path d="M 596 112 C 618 104, 646 98, 672 98 C 679 98, 681 103, 679 110 L 668 154 C 666 159, 661 161, 654 159 C 630 155, 612 149, 596 142 Z"
+                              fill="url(#grad-accent-metal)" stroke="url(#grad-rim)" stroke-width="0.85" />
+                        <!-- แสงสะท้อนเลนส์หน้าหลายชั้น -->
+                        <path d="M 674 102 C 680 110, 677 142, 666 156 C 661 147, 664 114, 674 102 Z"
+                              fill="url(#grad-lens)" filter="url(#energy-glow)" />
+                        <!-- ปุ่มปรับศูนย์กล้อง -->
+                        <path d="M 508 98 C 515 95, 528 95, 535 98 L 537 114 L 506 114 Z" fill="url(#grad-chassis)" stroke="url(#grad-rim)" stroke-width="0.6" />
+                        <path d="M 456 109 C 463 107, 471 107, 478 109 L 478 145 C 471 147, 463 147, 456 145 Z" fill="url(#grad-dark)" stroke="url(#grad-rim)" stroke-width="0.7" />
+                        <path d="M 562 109 C 569 107, 577 107, 584 109 L 584 145 C 577 147, 569 147, 562 145 Z" fill="url(#grad-dark)" stroke="url(#grad-rim)" stroke-width="0.7" />
+                        <!-- เส้นไฟสถานะบนกล้อง -->
+                        <path class="skin-stroke" d="M 612 126 L 650 124" stroke="#00f0ff" stroke-width="1.5" stroke-linecap="round" filter="url(#soft-glow)" />
+                    </g>
+
+                    <!-- ================================================================= -->
+                    <!-- UNIQUE SKIN SVG OVERLAYS (สลับการแสดงผลตามสกินที่เลือก)             -->
+                    <!-- ================================================================= -->
+
+                    <!-- OVERLAY 1: พลาสมาต้นแบบ (Default Plasma Micro-Circuits) -->
+                    <g id="overlay-plasma" style="display: inline;">
+                        <g fill="none" stroke="#00f0ff" stroke-width="0.95" opacity="0.78" filter="url(#soft-glow)">
+                            <path d="M 184 212 L 242 212 L 254 220" />
+                            <path d="M 412 192 L 456 192 L 466 198" />
+                            <path d="M 676 194 L 748 194 L 760 201 L 840 201" />
+                            <path d="M 484 126 L 552 126" stroke-dasharray="4 4" />
+                        </g>
+                    </g>
+
+                    <!-- OVERLAY 2: อัคคีลาวา (Inferno Magma Cracks & Volcanic Crust) -->
+                    <g id="overlay-lava" style="display: none;">
+                        <g fill="none" stroke="#ff5500" stroke-width="1.8" stroke-linecap="round" filter="url(#energy-glow)">
+                            <!-- รอยแตกลาวาบนพานท้าย -->
+                            <path d="M 122 234 C 148 228, 162 240, 188 232 C 210 226, 224 242, 254 236" />
+                            <path d="M 162 235 L 176 248 M 212 232 L 228 218" stroke="#ffee55" stroke-width="1" />
+                            <!-- รอยแตกลาวารอบโครงปืน -->
+                            <path d="M 384 214 C 406 206, 424 222, 452 212 M 410 214 L 424 238 L 444 252" />
+                            <path d="M 596 208 C 618 202, 636 218, 654 206 M 618 208 L 634 232 L 650 248" />
+                            <!-- รอยแตกลาวาบนประกับและกล้อง -->
+                            <path d="M 684 194 C 718 188, 742 204, 784 196 C 818 190, 846 204, 888 198" />
+                            <path d="M 490 120 C 516 116, 536 130, 560 122 M 612 116 C 632 110, 646 124, 662 116" stroke="#ffaa00" stroke-width="1.3" />
+                        </g>
+                        <!-- เปลวเปลือกภูเขาไฟรอบแกน -->
+                        <path d="M 464 204 C 474 194, 488 198, 496 190 C 504 198, 520 192, 532 198 C 548 190, 566 198, 584 202"
+                              fill="none" stroke="#ffee55" stroke-width="1.6" filter="url(#energy-glow)" />
+                    </g>
+
+                    <!-- OVERLAY 3: ซากุระจักรพรรดิ (Imperial Sakura Gold Filigree & Blossoms) -->
+                    <g id="overlay-sakura" style="display: none;">
+                        <!-- ลวดลายเถาทองอ่อนช้อย (Gold Floral Filigree) -->
+                        <g fill="none" stroke="url(#grad-gold-trim)" stroke-width="1.6" stroke-linecap="round">
+                            <path d="M 142 222 C 166 206, 198 206, 222 222 C 240 234, 266 232, 282 216" />
+                            <path d="M 382 226 C 402 204, 428 204, 446 226 C 432 246, 404 248, 392 238" />
+                            <path d="M 664 196 C 704 184, 748 208, 796 194 C 836 184, 876 204, 916 196" />
+                            <path d="M 488 126 C 512 114, 538 138, 558 124" />
+                        </g>
+                        <!-- ดอกซากุระเรืองแสงประดับตัวปืน -->
+                        <g filter="url(#soft-glow)">
+                            <!-- ดอกซากุระ 1 (โครงปืน) -->
+                            <g transform="translate(422, 224) scale(0.9)">
+                                <path d="M 0 -12 C 5 -12, 8 -5, 0 0 C -8 -5, -5 -12, 0 -12 Z" fill="#ffb7dc" />
+                                <path d="M 11 -4 C 13 1, 7 6, 0 0 C 3 -8, 10 -8, 11 -4 Z" fill="#ff85c0" />
+                                <path d="M 7 10 C 2 13, -4 8, 0 0 C 8 2, 10 8, 7 10 Z" fill="#ffb7dc" />
+                                <path d="M -7 10 C -10 8, -8 2, 0 0 C 4 8, -2 13, -7 10 Z" fill="#ff85c0" />
+                                <path d="M -11 -4 C -10 -8, -3 -8, 0 0 C -7 6, -13 1, -11 -4 Z" fill="#ffb7dc" />
+                                <path d="M 0 -2 C 2 -2, 2 2, 0 2 C -2 2, -2 -2, 0 -2 Z" fill="#fff0c2" />
+                            </g>
+                            <!-- ดอกซากุระ 2 (ประกับลำกล้อง) -->
+                            <g transform="translate(744, 198) scale(0.75) rotate(22)">
+                                <path d="M 0 -12 C 5 -12, 8 -5, 0 0 C -8 -5, -5 -12, 0 -12 Z" fill="#ffb7dc" />
+                                <path d="M 11 -4 C 13 1, 7 6, 0 0 C 3 -8, 10 -8, 11 -4 Z" fill="#ff66b2" />
+                                <path d="M 7 10 C 2 13, -4 8, 0 0 C 8 2, 10 8, 7 10 Z" fill="#ffb7dc" />
+                                <path d="M -7 10 C -10 8, -8 2, 0 0 C 4 8, -2 13, -7 10 Z" fill="#ff66b2" />
+                                <path d="M -11 -4 C -10 -8, -3 -8, 0 0 C -7 6, -13 1, -11 -4 Z" fill="#ffb7dc" />
+                                <path d="M 0 -2 C 2 -2, 2 2, 0 2 C -2 2, -2 -2, 0 -2 Z" fill="#fff0c2" />
+                            </g>
+                            <!-- ดอกซากุระ 3 (พานท้าย) -->
+                            <g transform="translate(210, 214) scale(0.7) rotate(-18)">
+                                <path d="M 0 -12 C 5 -12, 8 -5, 0 0 C -8 -5, -5 -12, 0 -12 Z" fill="#ffb7dc" />
+                                <path d="M 11 -4 C 13 1, 7 6, 0 0 C 3 -8, 10 -8, 11 -4 Z" fill="#ff85c0" />
+                                <path d="M 7 10 C 2 13, -4 8, 0 0 C 8 2, 10 8, 7 10 Z" fill="#ffb7dc" />
+                                <path d="M -7 10 C -10 8, -8 2, 0 0 C 4 8, -2 13, -7 10 Z" fill="#ff85c0" />
+                                <path d="M -11 -4 C -10 -8, -3 -8, 0 0 C -7 6, -13 1, -11 -4 Z" fill="#ffb7dc" />
+                                <path d="M 0 -2 C 2 -2, 2 2, 0 2 C -2 2, -2 -2, 0 -2 Z" fill="#fff0c2" />
+                            </g>
+                        </g>
+                    </g>
+
+                    <!-- OVERLAY 4: สายฟ้าวอยด์ (Void Lightning Cyber-Runes & Unstable Rings) -->
+                    <g id="overlay-void" style="display: none;">
+                        <g fill="none" stroke="#e879f9" stroke-width="1.35" filter="url(#energy-glow)">
+                            <!-- วงแหวนพลาสมาไม่เสถียรรอบแกน -->
+                            <path d="M 454 223 C 472 190, 580 190, 598 223 C 580 256, 472 256, 454 223 Z" stroke-dasharray="14 8" class="energy-flow" />
+                            <!-- อักขระรูนไซเบอร์วอยด์ -->
+                            <path d="M 392 212 L 404 204 L 404 222 L 416 214 M 418 238 L 430 230 L 430 248" />
+                            <path d="M 678 196 L 696 189 L 690 202 L 714 194 L 732 200" />
+                            <path d="M 812 198 L 832 192 L 826 204 L 852 197" />
+                            <path d="M 156 218 L 176 212 L 170 225 L 194 218" />
+                        </g>
+                    </g>
+
+                    <!-- OVERLAY 5: คริสตัลเยือกแข็ง (Cryo Frost Ice Shards & Frost Veins) -->
+                    <g id="overlay-cryo" style="display: none;">
+                        <!-- ผลึกคริสตัลน้ำแข็งงอกเหนือกล้อง ประกับ พานท้าย และปลอกลดแสง -->
+                        <g fill="url(#grad-ice-shard)" stroke="#ffffff" stroke-width="0.8" filter="url(#soft-glow)">
+                            <!-- คริสตัลบนกล้อง -->
+                            <path d="M 526 98 L 542 74 L 550 96 L 566 80 L 562 106 L 534 108 Z" />
+                            <path d="M 624 102 L 642 78 L 652 98 Z" />
+                            <!-- คริสตัลบนประกับลำกล้อง -->
+                            <path d="M 716 184 L 742 156 L 752 182 L 774 166 L 768 186 Z" />
+                            <path d="M 848 188 L 874 164 L 882 188 Z" />
+                            <!-- คริสตัลบนพานท้ายและปากลำกล้อง -->
+                            <path d="M 148 198 L 166 176 L 178 194 Z" />
+                            <path d="M 1096 198 L 1118 178 L 1122 198 Z" />
+                        </g>
+                        <!-- เส้นรอยร้าวน้ำแข็งเรืองแสง -->
+                        <g fill="none" stroke="#ffffff" stroke-width="1" opacity="0.82" filter="url(#soft-glow)">
+                            <path d="M 384 220 L 408 214 L 424 226 L 444 218" />
+                            <path d="M 684 200 L 716 195 L 734 205 L 774 198" />
+                            <path d="M 136 226 L 168 220 L 186 232" />
+                        </g>
+                    </g>
+                </svg>
+            </div>
+        </div>
+    </main>
+
+    <!-- แคนวาส VFX เรียลไทม์ 60fps -->
+    <canvas id="vfx-canvas"></canvas>
+
+    <!-- แผงควบคุม HUD ด้านล่าง (Skin Switcher + Action Controls) -->
+    <footer class="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96vw] max-w-5xl">
+        <div class="hud-glass rounded-2xl p-2.5 sm:p-3.5 flex flex-col gap-2.5">
+            <!-- แถบเลือกสกิน 5 รูปแบบ -->
+            <div class="grid grid-cols-5 gap-1.5 sm:gap-2" id="skin-bar">
+                <button data-skin="plasma" class="skin-btn active rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-medium text-slate-200 cursor-pointer">
+                    <span class="w-3.5 h-3.5 rounded-full shrink-0" style="background: radial-gradient(circle, #ffffff, #00f0ff); box-shadow: 0 0 8px #00f0ff;"></span>
+                    <span class="truncate">พลาสมาต้นแบบ</span>
+                </button>
+                <button data-skin="lava" class="skin-btn rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-medium text-slate-200 cursor-pointer">
+                    <span class="w-3.5 h-3.5 rounded-full shrink-0" style="background: radial-gradient(circle, #ffee55, #ff3300); box-shadow: 0 0 8px #ff5500;"></span>
+                    <span class="truncate">อัคคีลาวา</span>
+                </button>
+                <button data-skin="sakura" class="skin-btn rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-medium text-slate-200 cursor-pointer">
+                    <span class="w-3.5 h-3.5 rounded-full shrink-0" style="background: radial-gradient(circle, #fff0f6, #ff66b2); box-shadow: 0 0 8px #ff66b2;"></span>
+                    <span class="truncate">ซากุระจักรพรรดิ</span>
+                </button>
+                <button data-skin="void" class="skin-btn rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-medium text-slate-200 cursor-pointer">
+                    <span class="w-3.5 h-3.5 rounded-full shrink-0" style="background: radial-gradient(circle, #f5d0fe, #a855f7); box-shadow: 0 0 8px #a855f7;"></span>
+                    <span class="truncate">สายฟ้าวอยด์</span>
+                </button>
+                <button data-skin="cryo" class="skin-btn rounded-xl px-2 py-2 sm:px-3 sm:py-2.5 flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-medium text-slate-200 cursor-pointer">
+                    <span class="w-3.5 h-3.5 rounded-full shrink-0" style="background: radial-gradient(circle, #ffffff, #7df9ff); box-shadow: 0 0 8px #7df9ff;"></span>
+                    <span class="truncate">คริสตัลเยือกแข็ง</span>
+                </button>
+            </div>
+
+            <!-- แถบปุ่มสั่งการหลัก -->
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+                <button id="btn-fire" class="fire-btn rounded-xl px-4 sm:px-6 py-2.5 text-xs sm:text-sm font-semibold flex items-center gap-2 cursor-pointer">
+                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>
+                    <span>ยิงพลังงาน</span>
+                    <span class="hidden sm:inline font-mono-tech text-[10px] bg-black/20 px-1.5 py-0.5 rounded">SPACE</span>
+                </button>
+
+                <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    <button id="btn-overcharge" class="action-btn rounded-xl px-3 sm:px-3.5 py-2 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer">
+                        <span id="dot-overcharge" class="w-2 h-2 rounded-full bg-slate-500"></span>
+                        <span>โอเวอร์ชาร์จ</span>
+                    </button>
+                    <button id="btn-tilt" class="action-btn active-toggle rounded-xl px-3 sm:px-3.5 py-2 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer">
+                        <span>มุมมอง 3D</span>
+                    </button>
+                    <button id="btn-sound" class="action-btn active-toggle rounded-xl px-3 sm:px-3.5 py-2 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer">
+                        <span>เสียงเอฟเฟกต์</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <script>
+        // =========================================================================
+        // AETHER-X9 5-SKIN ENGINE + REAL-TIME CANVAS VFX + WEB AUDIO SYNTH
+        // =========================================================================
+        (() => {
+            const canvas = document.getElementById('vfx-canvas');
+            const ctx = canvas.getContext('2d');
+            const rifleRig = document.getElementById('rifle-rig');
+            const recoilLayer = document.getElementById('recoil-layer');
+            const sniperSvg = document.getElementById('sniper-svg');
+            const sweepFlash = document.getElementById('skin-sweep-flash');
+            const coreFilament = document.getElementById('core-filament');
+
+            // ข้อมูลสกินทั้ง 5 รูปแบบ
+            const SKINS = {
+                plasma: {
+                    name: 'พลาสมาต้นแบบ (Default Plasma)',
+                    desc: 'โครงสร้างโลหะรมดำ • แกนพลาสมาไอซ์ไซแอน • ลำแสงเรลกันความเร็วสูง',
+                    accent: '#00f0ff',
+                    accentRgb: '0, 240, 255',
+                    accent2: '#0284c7',
+                    bg: ['#0c1d36', '#060f1e', '#03060d'],
+                    chassis: ['#4e5c70', '#2c3544', '#151b26', '#0b0f17'],
+                    dark: ['#313b4b', '#161c26', '#090c12'],
+                    metal: ['#263040', '#6d7f96', '#2a3444', '#0d121a'],
+                    core: ['#ffffff', '#80f8ff', '#00f0ff', '#0284c7'],
+                    ebar: ['#ffffff', '#00f0ff', '#0369a1'],
+                    lens: ['#ffffff', '#00f0ff', '#082f49'],
+                    overlay: 'overlay-plasma',
+                    beamColors: ['#ffffff', '#80f8ff', '#00f0ff'],
+                    sound: { type: 'sawtooth', fStart: 180, fPeak: 960, fEnd: 65 }
+                },
+                lava: {
+                    name: 'อัคคีลาวา (Inferno Magma)',
+                    desc: 'เกราะออบซิเดียนภูเขาไฟ • รอยแตกลาวาหลอมเหลว • ลำแสงอัคคีเผาผลาญ',
+                    accent: '#ff5500',
+                    accentRgb: '255, 85, 0',
+                    accent2: '#b91c1c',
+                    bg: ['#2a100c', '#150807', '#080303'],
+                    chassis: ['#36201e', '#221414', '#140c0d', '#090506'],
+                    dark: ['#2b1815', '#160c0b', '#090404'],
+                    metal: ['#3d231a', '#7c4a32', '#2b1612', '#100706'],
+                    core: ['#ffffff', '#ffee55', '#ff6600', '#b91c1c'],
+                    ebar: ['#ffee55', '#ff5500', '#991b1b'],
+                    lens: ['#ffee55', '#ff4400', '#450a0a'],
+                    overlay: 'overlay-lava',
+                    beamColors: ['#ffffff', '#ffee55', '#ff3300'],
+                    sound: { type: 'sawtooth', fStart: 95, fPeak: 420, fEnd: 40 }
+                },
+                sakura: {
+                    name: 'ซากุระจักรพรรดิ (Imperial Sakura)',
+                    desc: 'ตัวถังขาวมุกประดับทองโรสโกลด์ • กลีบซากุระโปรยปราย • ลำแสงบุปผาสวรรค์',
+                    accent: '#ff66b2',
+                    accentRgb: '255, 102, 178',
+                    accent2: '#e8b96a',
+                    bg: ['#2b1324', '#160a14', '#090409'],
+                    chassis: ['#fbf7f9', '#ebe2e8', '#cfc2cc', '#9c8c98'],
+                    dark: ['#d6c5ce', '#a892a0', '#695763'],
+                    metal: ['#f7df9c', '#e8b96a', '#c88d55', '#784c26'],
+                    core: ['#ffffff', '#ffd6eb', '#ff66b2', '#be185d'],
+                    ebar: ['#ffffff', '#ffb7dc', '#db2777'],
+                    lens: ['#ffffff', '#ff85c0', '#831843'],
+                    overlay: 'overlay-sakura',
+                    beamColors: ['#ffffff', '#ffd6eb', '#ff66b2'],
+                    sound: { type: 'triangle', fStart: 320, fPeak: 1280, fEnd: 180 }
+                },
+                void: {
+                    name: 'สายฟ้าวอยด์ (Void Lightning)',
+                    desc: 'โครงสร้างมิดไนท์อินดิโก้ • ประจุสายฟ้าแรงสูง • ลำแสง EMP ทะลวงมิติ',
+                    accent: '#c084fc',
+                    accentRgb: '192, 132, 252',
+                    accent2: '#9333ea',
+                    bg: ['#1d1033', '#0e071c', '#05020b'],
+                    chassis: ['#342854', '#22193b', '#140f24', '#090612'],
+                    dark: ['#261d42', '#130e24', '#070510'],
+                    metal: ['#3b2a66', '#8b6bc2', '#2d1e52', '#110a24'],
+                    core: ['#ffffff', '#f5d0fe', '#a855f7', '#6b21a8'],
+                    ebar: ['#ffffff', '#e879f9', '#7e22ce'],
+                    lens: ['#ffffff', '#d946ef', '#3b0764'],
+                    overlay: 'overlay-void',
+                    beamColors: ['#ffffff', '#e879f9', '#9333ea'],
+                    sound: { type: 'square', fStart: 240, fPeak: 1450, fEnd: 85 }
+                },
+                cryo: {
+                    name: 'คริสตัลเยือกแข็ง (Cryo Frost)',
+                    desc: 'เกราะน้ำแข็งกลาเซียร์ • ผลึกคริสตัลเยือกแข็ง • ลำแสงเลเซอร์จุดเยือกแข็ง',
+                    accent: '#7df9ff',
+                    accentRgb: '125, 249, 255',
+                    accent2: '#0ea5e9',
+                    bg: ['#0e293b', '#071624', '#030a12'],
+                    chassis: ['#e8f6fc', '#b7d8eb', '#6e9ec0', '#2c5270'],
+                    dark: ['#8ab6d4', '#467496', '#1c3b54'],
+                    metal: ['#d8eef8', '#ffffff', '#7bb3d4', '#274c6b'],
+                    core: ['#ffffff', '#cffafe', '#7df9ff', '#0284c7'],
+                    ebar: ['#ffffff', '#a5f3fc', '#0284c7'],
+                    lens: ['#ffffff', '#7df9ff', '#0c4a6e'],
+                    overlay: 'overlay-cryo',
+                    beamColors: ['#ffffff', '#cffafe', '#38bdf8'],
+                    sound: { type: 'sine', fStart: 420, fPeak: 1620, fEnd: 220 }
+                }
+            };
+
+            const state = {
+                skinKey: 'plasma',
+                width: window.innerWidth,
+                height: window.innerHeight,
+                overcharge: false,
+                tiltEnabled: true,
+                soundEnabled: true,
+                isFiring: false,
+                beamAlpha: 0,
+                targetRotX: 0,
+                targetRotY: 0,
+                curRotX: 0,
+                curRotY: 0
+            };
+
+            const particles = [];
+            const shockwaves = [];
+            let audioCtx = null;
+
+            // แปลงพิกัด SVG (1200x450) เป็นพิกัดหน้าจอจริง
+            function svgToScreen(x, y) {
+                const r = sniperSvg.getBoundingClientRect();
+                return {
+                    x: r.left + (x / 1200) * r.width,
+                    y: r.top + (y / 450) * r.height,
+                    scale: r.width / 1200
+                };
+            }
+
+            // ปรับขนาดแคนวาส
+            function resize() {
+                state.width = window.innerWidth;
+                state.height = window.innerHeight;
+                const dpr = Math.min(window.devicePixelRatio || 1, 2);
+                canvas.width = state.width * dpr;
+                canvas.height = state.height * dpr;
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            }
+            window.addEventListener('resize', resize);
+            resize();
+
+            // แสดง Toast แจ้งเตือน
+            let toastTimer = null;
+            function showToast(msg) {
+                const el = document.getElementById('toast');
+                document.getElementById('toast-msg').textContent = msg;
+                el.classList.add('show');
+                clearTimeout(toastTimer);
+                toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+            }
+
+            // ---------------------------------------------------------------------
+            // ระบบเปลี่ยนสกิน (อัปเดตสี SVG โดยตรงเพื่อให้ Export SVG ได้ตรงสกิน)
+            // ---------------------------------------------------------------------
+            function applySkin(key, triggerSweep = true) {
+                const s = SKINS[key];
+                if (!s) return;
+                state.skinKey = key;
+
+                // อัปเดต CSS Variables ของ HUD และพื้นหลัง
+                const root = document.documentElement.style;
+                root.setProperty('--accent', s.accent);
+                root.setProperty('--accent-rgb', s.accentRgb);
+                root.setProperty('--accent-2', s.accent2);
+                root.setProperty('--bg-center', s.bg[0]);
+                root.setProperty('--bg-mid', s.bg[1]);
+                root.setProperty('--bg-edge', s.bg[2]);
+
+                // อัปเดตข้อความหัวข้อ HUD
+                document.getElementById('hud-skin-title').textContent = s.name;
+                document.getElementById('hud-skin-desc').textContent = s.desc;
+
+                // อัปเดตปุ่ม Active
+                document.querySelectorAll('.skin-btn').forEach(btn => {
+                    btn.classList.toggle('active', btn.dataset.skin === key);
+                });
+
+                // อัปเดต Gradient Stops ใน SVG
+                s.chassis.forEach((c, i) => document.getElementById(`chassis-s${i}`).setAttribute('stop-color', c));
+                s.dark.forEach((c, i) => document.getElementById(`dark-s${i}`).setAttribute('stop-color', c));
+                s.metal.forEach((c, i) => document.getElementById(`metal-s${i}`).setAttribute('stop-color', c));
+                s.core.forEach((c, i) => document.getElementById(`core-s${i}`).setAttribute('stop-color', c));
+                s.ebar.forEach((c, i) => document.getElementById(`ebar-s${i}`).setAttribute('stop-color', c));
+                s.lens.forEach((c, i) => document.getElementById(`lens-s${i}`).setAttribute('stop-color', c));
+                document.getElementById('aura-s0').setAttribute('stop-color', s.accent);
+                document.getElementById('aura-s1').setAttribute('stop-color', s.accent2);
+
+                // อัปเดตเส้นและพื้นผิวเรืองแสง
+                sniperSvg.querySelectorAll('.skin-stroke').forEach(el => el.setAttribute('stroke', s.accent));
+                sniperSvg.querySelectorAll('.skin-fill').forEach(el => el.setAttribute('fill', s.accent));
+
+                // สลับ SVG Overlay ของแต่ละสกิน
+                Object.values(SKINS).forEach(sk => {
+                    const g = document.getElementById(sk.overlay);
+                    if (g) g.style.display = (sk.overlay === s.overlay) ? 'inline' : 'none';
+                });
+
+                // ล้างอนุภาคเก่าบางส่วนและยิงแสงกวาดเปลี่ยนสกิน
+                particles.length = 0;
+                if (triggerSweep) {
+                    sweepFlash.classList.remove('sweeping');
+                    void sweepFlash.offsetWidth;
+                    sweepFlash.classList.add('sweeping');
+                }
+            }
+
+            // ---------------------------------------------------------------------
+            // เสียงสังเคราะห์ Web Audio API เฉพาะแต่ละสกิน
+            // ---------------------------------------------------------------------
+            function playFireSound() {
+                if (!state.soundEnabled) return;
+                try {
+                    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                    if (audioCtx.state === 'suspended') audioCtx.resume();
+                    const s = SKINS[state.skinKey].sound;
+                    const now = audioCtx.currentTime;
+                    const osc = audioCtx.createOscillator();
+                    const gain = audioCtx.createGain();
+                    osc.type = s.type;
+                    const mult = state.overcharge ? 1.25 : 1;
+                    osc.frequency.setValueAtTime(s.fStart * mult, now);
+                    osc.frequency.exponentialRampToValueAtTime(s.fPeak * mult, now + 0.14);
+                    osc.frequency.exponentialRampToValueAtTime(s.fEnd, now + 0.48);
+
+                    gain.gain.setValueAtTime(0.001, now);
+                    gain.gain.linearRampToValueAtTime(state.overcharge ? 0.18 : 0.12, now + 0.12);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+
+                    osc.connect(gain);
+                    gain.connect(audioCtx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.52);
+                } catch (e) {}
+            }
+
+            // ---------------------------------------------------------------------
+            // สร้างอนุภาคบรรยากาศเฉพาะของแต่ละสกิน
+            // ---------------------------------------------------------------------
+            function spawnAmbientParticle() {
+                const key = state.skinKey;
+                const anchors = [{ x: 526, y: 223 }, { x: 780, y: 220 }, { x: 920, y: 218 }, { x: 1120, y: 216 }];
+                const pick = anchors[Math.floor(Math.random() * anchors.length)];
+                const pos = svgToScreen(pick.x + (Math.random() - 0.5) * 140, pick.y + (Math.random() - 0.5) * 44);
+
+                if (key === 'sakura') {
+                    particles.push({
+                        kind: Math.random() < 0.7 ? 'petal' : 'spark',
+                        x: pos.x + (Math.random() - 0.5) * 160,
+                        y: pos.y - 40 + (Math.random() - 0.5) * 90,
+                        vx: 0.4 + Math.random() * 0.9,
+                        vy: 0.35 + Math.random() * 0.7,
+                        rot: Math.random() * Math.PI * 2,
+                        vrot: (Math.random() - 0.5) * 0.08,
+                        size: 5 + Math.random() * 5,
+                        color: Math.random() < 0.65 ? '#ff85c0' : '#ffd6eb',
+                        life: 1,
+                        decay: 0.008 + Math.random() * 0.006
+                    });
+                } else if (key === 'lava') {
+                    const isSmoke = Math.random() < 0.28;
+                    particles.push({
+                        kind: isSmoke ? 'smoke' : 'ember',
+                        x: pos.x,
+                        y: pos.y + 12,
+                        vx: (Math.random() - 0.5) * 1.1,
+                        vy: -(0.9 + Math.random() * 1.9),
+                        size: isSmoke ? (14 + Math.random() * 16) : (1.5 + Math.random() * 2.8),
+                        color: Math.random() < 0.5 ? '#ff5500' : '#ffee55',
+                        life: 1,
+                        decay: isSmoke ? 0.01 : 0.015 + Math.random() * 0.015
+                    });
+                } else if (key === 'cryo') {
+                    const isMist = Math.random() < 0.35;
+                    particles.push({
+                        kind: isMist ? 'mist' : 'snowflake',
+                        x: pos.x,
+                        y: pos.y,
+                        vx: (Math.random() - 0.5) * 0.6,
+                        vy: isMist ? (0.3 + Math.random() * 0.5) : (0.2 + Math.random() * 0.6),
+                        rot: Math.random() * Math.PI,
+                        vrot: (Math.random() - 0.5) * 0.04,
+                        size: isMist ? (16 + Math.random() * 18) : (2.5 + Math.random() * 3.5),
+                        color: '#cffafe',
+                        life: 1,
+                        decay: 0.009 + Math.random() * 0.008
+                    });
+                } else {
+                    // plasma & void motes
+                    particles.push({
+                        kind: 'spark',
+                        x: pos.x,
+                        y: pos.y,
+                        vx: (Math.random() - 0.35) * 1.2,
+                        vy: -(0.3 + Math.random() * 1.1),
+                        size: 1.4 + Math.random() * 2.4,
+                        color: SKINS[key].accent,
+                        life: 1,
+                        decay: 0.014 + Math.random() * 0.014
+                    });
+                }
+            }
+
+            // วาดสายฟ้า Procedural (ใช้ในสกิน Void และตอนยิง)
+            function drawLightning(x1, y1, x2, y2, color, width, displace) {
+                ctx.save();
+                ctx.strokeStyle = color;
+                ctx.lineWidth = width;
+                ctx.shadowColor = color;
+                ctx.shadowBlur = 12;
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                const segs = 9;
+                for (let i = 1; i < segs; i++) {
+                    const t = i / segs;
+                    const px = x1 + (x2 - x1) * t + (Math.random() - 0.5) * displace * 0.35;
+                    const py = y1 + (y2 - y1) * t + (Math.random() - 0.5) * displace;
+                    ctx.lineTo(px, py);
+                }
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            // ---------------------------------------------------------------------
+            // ฟังก์ชันยิงพลังงาน (Fire Energy)
+            // ---------------------------------------------------------------------
+            function fireWeapon() {
+                if (state.isFiring) return;
+                state.isFiring = true;
+                playFireSound();
+
+                setTimeout(() => {
+                    state.beamAlpha = state.overcharge ? 1.35 : 1.0;
+                    recoilLayer.classList.add('recoiling');
+
+                    const muzzle = svgToScreen(1158, 216);
+                    const s = SKINS[state.skinKey];
+                    shockwaves.push({ x: muzzle.x, y: muzzle.y, rx: 5, ry: 14, alpha: 0.95, speed: 7, color: s.accent });
+                    if (state.overcharge) {
+                        shockwaves.push({ x: muzzle.x + 26, y: muzzle.y, rx: 3, ry: 10, alpha: 0.85, speed: 10, color: '#ffffff' });
+                    }
+
+                    // ระเบิดอนุภาคปากลำกล้องตามสกิน
+                    const burstCount = state.overcharge ? 48 : 30;
+                    for (let i = 0; i < burstCount; i++) {
+                        const ang = (Math.random() - 0.5) * 1.1;
+                        const spd = 4 + Math.random() * (state.overcharge ? 16 : 11);
+                        let kind = 'spark';
+                        if (state.skinKey === 'sakura' && i % 2 === 0) kind = 'petal';
+                        if (state.skinKey === 'cryo' && i % 2 === 0) kind = 'shard';
+                        particles.push({
+                            kind,
+                            x: muzzle.x,
+                            y: muzzle.y + (Math.random() - 0.5) * 16,
+                            vx: Math.cos(ang) * spd,
+                            vy: Math.sin(ang) * spd,
+                            rot: Math.random() * Math.PI * 2,
+                            vrot: (Math.random() - 0.5) * 0.25,
+                            size: kind === 'spark' ? (2 + Math.random() * 3) : (6 + Math.random() * 6),
+                            color: s.beamColors[i % s.beamColors.length],
+                            life: 1,
+                            decay: 0.02 + Math.random() * 0.02
+                        });
+                    }
+
+                    // ไอระบายความร้อนจากช่องประกับลำกล้อง
+                    for (let i = 0; i < 12; i++) {
+                        const vp = svgToScreen(685 + Math.random() * 195, 220);
+                        particles.push({
+                            kind: 'mist',
+                            x: vp.x,
+                            y: vp.y,
+                            vx: (Math.random() - 0.5) * 0.8,
+                            vy: -(1.1 + Math.random() * 1.6),
+                            size: 12 + Math.random() * 14,
+                            color: s.accent,
+                            life: 0.85,
+                            decay: 0.018
+                        });
+                    }
+
+                    setTimeout(() => recoilLayer.classList.remove('recoiling'), 95);
+                    setTimeout(() => { state.isFiring = false; }, 380);
+                }, 90);
+            }
+
+            // ---------------------------------------------------------------------
+            // ลูปเรนเดอร์หลัก 60fps
+            // ---------------------------------------------------------------------
+            let frameCount = 0;
+            function animate() {
+                frameCount++;
+
+                // 1. สมูท 3D Tilt
+                if (state.tiltEnabled) {
+                    state.curRotX += (state.targetRotX - state.curRotX) * 0.08;
+                    state.curRotY += (state.targetRotY - state.curRotY) * 0.08;
+                } else {
+                    state.curRotX += (0 - state.curRotX) * 0.08;
+                    state.curRotY += (0 - state.curRotY) * 0.08;
+                }
+                rifleRig.style.transform = `rotateX(${state.curRotX.toFixed(2)}deg) rotateY(${state.curRotY.toFixed(2)}deg)`;
+
+                // 2. อัปเดตเส้นใยพลังงานในแกนกลาง SVG
+                if (frameCount % (state.overcharge ? 2 : 5) === 0) {
+                    const amp = state.overcharge ? 11 : 6;
+                    let d = 'M 474 223';
+                    for (let i = 1; i < 6; i++) {
+                        const px = 474 + (104 / 6) * i;
+                        const py = 223 + (Math.random() - 0.5) * amp * 2;
+                        d += ` L ${px.toFixed(1)} ${py.toFixed(1)}`;
+                    }
+                    coreFilament.setAttribute('d', d + ' L 578 223');
+                }
+
+                // 3. ล้างแคนวาสและสร้างอนุภาคบรรยากาศ
+                ctx.clearRect(0, 0, state.width, state.height);
+                const rate = state.overcharge ? 0.65 : 0.32;
+                if (Math.random() < rate) spawnAmbientParticle();
+
+                // สายฟ้าวอยด์วิ่งตามตัวปืนแบบเรียลไทม์
+                if (state.skinKey === 'void' && Math.random() < (state.overcharge ? 0.55 : 0.26)) {
+                    const p1 = svgToScreen(480 + Math.random() * 240, 220 + (Math.random() - 0.5) * 30);
+                    const p2 = svgToScreen(740 + Math.random() * 380, 216 + (Math.random() - 0.5) * 26);
+                    drawLightning(p1.x, p1.y, p2.x, p2.y, '#e879f9', 1.8, 22);
+                    drawLightning(p1.x, p1.y, p2.x, p2.y, '#ffffff', 0.9, 14);
+                }
+
+                // 4. วาดลำแสงเมื่อยิง
+                if (state.beamAlpha > 0.02) {
+                    const muzzle = svgToScreen(1158, 216);
+                    const beamLen = Math.max(state.width - muzzle.x + 120, 420);
+                    const s = SKINS[state.skinKey];
+                    const a = Math.min(1, state.beamAlpha);
+                    const thick = state.overcharge ? 48 : 30;
+
+                    ctx.save();
+                    ctx.globalCompositeOperation = 'lighter';
+
+                    const grad = ctx.createLinearGradient(muzzle.x, muzzle.y - thick, muzzle.x, muzzle.y + thick);
+                    grad.addColorStop(0, 'rgba(0,0,0,0)');
+                    grad.addColorStop(0.5, s.beamColors[2]);
+                    grad.addColorStop(1, 'rgba(0,0,0,0)');
+                    ctx.globalAlpha = 0.85 * a;
+                    ctx.fillStyle = grad;
+                    ctx.fillRect(muzzle.x, muzzle.y - thick * a, beamLen, thick * 2 * a);
+
+                    ctx.globalAlpha = a;
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(muzzle.x, muzzle.y - (state.overcharge ? 9 : 5) * a, beamLen, (state.overcharge ? 18 : 10) * a);
+
+                    // สายฟ้าแตกแขนงเพิ่มเติมสำหรับสกิน Void
+                    if (state.skinKey === 'void') {
+                        drawLightning(muzzle.x, muzzle.y, muzzle.x + beamLen, muzzle.y, '#ffffff', 2.4, 34);
+                    }
+
+                    // แสงแฟลชปากลำกล้อง
+                    const flash = ctx.createRadialGradient(muzzle.x, muzzle.y, 2, muzzle.x, muzzle.y, 85 * a);
+                    flash.addColorStop(0, '#ffffff');
+                    flash.addColorStop(0.4, s.accent);
+                    flash.addColorStop(1, 'rgba(0,0,0,0)');
+                    ctx.fillStyle = flash;
+                    ctx.beginPath();
+                    ctx.arc(muzzle.x, muzzle.y, 85 * a, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+
+                    state.beamAlpha *= 0.84;
+                }
+
+                // 5. วาดคลื่นกระแทก
+                for (let i = shockwaves.length - 1; i >= 0; i--) {
+                    const sw = shockwaves[i];
+                    sw.rx += sw.speed * 0.45;
+                    sw.ry += sw.speed * 1.1;
+                    sw.alpha *= 0.88;
+                    ctx.save();
+                    ctx.strokeStyle = sw.color;
+                    ctx.globalAlpha = sw.alpha;
+                    ctx.lineWidth = 2.4 * sw.alpha;
+                    ctx.beginPath();
+                    ctx.ellipse(sw.x, sw.y, sw.rx, sw.ry, 0, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.restore();
+                    if (sw.alpha < 0.03) shockwaves.splice(i, 1);
+                }
+
+                // 6. วาดอนุภาคทั้งหมด
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    const p = particles[i];
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    if (p.rot !== undefined) p.rot += p.vrot;
+                    p.life -= p.decay;
+                    if (p.life <= 0) { particles.splice(i, 1); continue; }
+
+                    ctx.save();
+                    ctx.globalAlpha = p.life;
+                    if (p.kind === 'petal') {
+                        ctx.translate(p.x, p.y);
+                        ctx.rotate(p.rot);
+                        ctx.fillStyle = p.color;
+                        ctx.beginPath();
+                        ctx.ellipse(0, 0, p.size, p.size * 0.52, 0, 0, Math.PI * 2);
+                        ctx.fill();
+                    } else if (p.kind === 'shard') {
+                        ctx.translate(p.x, p.y);
+                        ctx.rotate(p.rot);
+                        ctx.fillStyle = p.color;
+                        ctx.beginPath();
+                        ctx.moveTo(0, -p.size);
+                        ctx.lineTo(p.size * 0.45, 0);
+                        ctx.lineTo(0, p.size);
+                        ctx.lineTo(-p.size * 0.45, 0);
+                        ctx.closePath();
+                        ctx.fill();
+                    } else if (p.kind === 'snowflake') {
+                        ctx.translate(p.x, p.y);
+                        ctx.rotate(p.rot);
+                        ctx.strokeStyle = p.color;
+                        ctx.lineWidth = 1.1;
+                        for (let k = 0; k < 3; k++) {
+                            ctx.rotate(Math.PI / 3);
+                            ctx.beginPath();
+                            ctx.moveTo(-p.size, 0);
+                            ctx.lineTo(p.size, 0);
+                            ctx.stroke();
+                        }
+                    } else if (p.kind === 'mist' || p.kind === 'smoke') {
+                        const g = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, p.size);
+                        g.addColorStop(0, p.kind === 'smoke' ? 'rgba(30,20,20,0.35)' : p.color);
+                        g.addColorStop(1, 'rgba(0,0,0,0)');
+                        ctx.globalAlpha = p.life * 0.25;
+                        ctx.fillStyle = g;
+                        ctx.beginPath();
+                        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                        ctx.fill();
+                    } else {
+                        ctx.globalCompositeOperation = 'lighter';
+                        ctx.fillStyle = p.color;
+                        ctx.shadowColor = p.color;
+                        ctx.shadowBlur = 8;
+                        ctx.beginPath();
+                        ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                }
+
+                requestAnimationFrame(animate);
+            }
+
+            // ---------------------------------------------------------------------
+            // Event Listeners & Controls
+            // ---------------------------------------------------------------------
+            document.querySelectorAll('.skin-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    applySkin(btn.dataset.skin, true);
+                    showToast(`เปลี่ยนสกินเป็น: ${SKINS[btn.dataset.skin].name}`);
+                });
+            });
+
+            document.getElementById('btn-fire').addEventListener('click', fireWeapon);
+
+            document.getElementById('btn-overcharge').addEventListener('click', (e) => {
+                state.overcharge = !state.overcharge;
+                document.body.classList.toggle('overcharge', state.overcharge);
+                e.currentTarget.classList.toggle('active-toggle', state.overcharge);
+                const dot = document.getElementById('dot-overcharge');
+                dot.style.background = state.overcharge ? 'var(--accent)' : '#64748b';
+                dot.style.boxShadow = state.overcharge ? '0 0 10px var(--accent)' : 'none';
+                showToast(state.overcharge ? 'เปิดโหมดโอเวอร์ชาร์จแล้ว!' : 'ปิดโหมดโอเวอร์ชาร์จ');
+            });
+
+            document.getElementById('btn-tilt').addEventListener('click', (e) => {
+                state.tiltEnabled = !state.tiltEnabled;
+                e.currentTarget.classList.toggle('active-toggle', state.tiltEnabled);
+                showToast(state.tiltEnabled ? 'เปิดมุมมอง 3D ตามเมาส์' : 'ล็อกมุมมองตรง');
+            });
+
+            document.getElementById('btn-sound').addEventListener('click', (e) => {
+                state.soundEnabled = !state.soundEnabled;
+                e.currentTarget.classList.toggle('active-toggle', state.soundEnabled);
+                showToast(state.soundEnabled ? 'เปิดเสียงเอฟเฟกต์' : 'ปิดเสียงเอฟเฟกต์');
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                const nx = (e.clientX / state.width - 0.5) * 2;
+                const ny = (e.clientY / state.height - 0.5) * 2;
+                state.targetRotY = nx * 8;
+                state.targetRotX = -ny * 5;
+            });
+
+            window.addEventListener('keydown', (e) => {
+                if (e.code === 'Space' && !e.repeat) {
+                    e.preventDefault();
+                    fireWeapon();
+                }
+            });
+
+            // คัดลอกโค้ด SVG สกินปัจจุบัน (ใช้ document.execCommand('copy'))
+            document.getElementById('btn-copy-svg').addEventListener('click', () => {
+                try {
+                    const svgStr = new XMLSerializer().serializeToString(sniperSvg);
+                    const ta = document.createElement('textarea');
+                    ta.value = svgStr;
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(ta);
+                    showToast(`คัดลอกโค้ด SVG สกิน "${SKINS[state.skinKey].name}" แล้ว`);
+                } catch (err) {
+                    showToast('ไม่สามารถคัดลอกได้ กรุณาลองใหม่อีกครั้ง');
+                }
+            });
+
+            // ดาวน์โหลดไฟล์ SVG สกินปัจจุบัน
+            document.getElementById('btn-download-svg').addEventListener('click', () => {
+                const svgStr = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(sniperSvg);
+                const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `aether-x9-${state.skinKey}.svg`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                showToast(`ดาวน์โหลดไฟล์ aether-x9-${state.skinKey}.svg`);
+            });
+
+            // เริ่มต้นระบบเมื่อโหลดหน้าเว็บเสร็จ
+            window.onload = function () {
+                applySkin('plasma', false);
+                animate();
+            };
+        })();
+    </script>
+</body>
+</html>

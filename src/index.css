@@ -114,6 +114,42 @@ input[type='range'].tactical-range::-moz-range-thumb {
   background: #1d4ed8;
 }
 
+@keyframes armory-sweep {
+  0% {
+    opacity: 0;
+    transform: translateX(-55%);
+  }
+  28% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(55%);
+  }
+}
+
+.animate-armory-sweep {
+  animation: armory-sweep 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes armory-sweep {
+  0% {
+    opacity: 0;
+    transform: translateX(-55%);
+  }
+  28% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(55%);
+  }
+}
+
+.animate-armory-sweep {
+  animation: armory-sweep 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

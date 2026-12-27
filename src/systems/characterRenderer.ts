@@ -6,9 +6,12 @@ import {
 } from '../data/catalog';
 import type {
   CharacterConfig,
+  GunSkinId,
   HairstyleId,
   OutfitSetId,
 } from '../data/types';
+import { drawCustomRifleSkin } from '../guns/gunRenderer';
+import { migrateGunSkinId } from '../guns/gunSkins';
 
 export type PreviewAngle = 'front' | 'left45' | 'right45' | 'back';
 
@@ -66,6 +69,7 @@ export interface CombatPoseInput {
   showScopeGlint?: boolean;
   expression?: 'focus' | 'recoil' | 'hurt' | 'celebrate';
   isEnemy?: boolean;
+  gunSkinId?: GunSkinId;
 }
 
 interface Vec2 {
@@ -1711,12 +1715,15 @@ export function drawSniperRifle(
     showScopeGlint?: boolean;
     glintIntensity?: number;
     time?: number;
+    gunSkinId?: GunSkinId;
+    holdingBreath?: boolean;
   } = {}
 ): { muzzleX: number; muzzleY: number; ejectionX: number; ejectionY: number } {
   const weapon = WEAPON_BY_ID[char.weaponId] || WEAPON_BY_ID.bolt_heavy;
-  const skin = WEAPON_SKIN_BY_ID[char.weaponSkin] || WEAPON_SKIN_BY_ID.chrome_sapphire;
+  const resolvedGunSkin: GunSkinId = migrateGunSkinId(options.gunSkinId || char.gunSkinId);
   const barrelLen = weapon.barrelLength * s * 0.88;
   const recoil = (options.recoilBack || 0) * 14 * s;
+  const brakeX = 22 * s + barrelLen - 4 * s;
 
   ctx.save();
   ctx.translate(gripX, gripY);
@@ -1724,101 +1731,24 @@ export function drawSniperRifle(
   if (facing === -1) ctx.scale(1, -1);
   ctx.translate(-recoil, 0);
 
-  ctx.fillStyle = skin.body;
-  ctx.strokeStyle = '#070a12';
-  ctx.lineWidth = 1.6 * s;
-  ctx.beginPath();
-  ctx.moveTo(-36 * s, 2 * s);
-  ctx.lineTo(-10 * s, -4 * s);
-  ctx.lineTo(-10 * s, 7 * s);
-  ctx.lineTo(-34 * s, 9 * s);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = skin.body;
-  ctx.fillRect(-10 * s, -6 * s, 32 * s, 11 * s);
-  ctx.strokeRect(-10 * s, -6 * s, 32 * s, 11 * s);
-  ctx.fillStyle = skin.accent;
-  ctx.fillRect(-8 * s, -2 * s, 26 * s, 2.2 * s);
-
-  ctx.fillStyle = '#0c0f17';
-  ctx.beginPath();
-  ctx.moveTo(-6 * s, 5 * s);
-  ctx.lineTo(-11 * s, 17 * s);
-  ctx.lineTo(-4 * s, 17 * s);
-  ctx.lineTo(0, 5 * s);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = skin.metal;
-  ctx.fillRect(6 * s, 5 * s, 8 * s, 12 * s);
-  ctx.strokeRect(6 * s, 5 * s, 8 * s, 12 * s);
-
-  ctx.fillStyle = '#2c3547';
-  ctx.fillRect(22 * s, -4.5 * s, barrelLen, 4.2 * s);
-  ctx.strokeRect(22 * s, -4.5 * s, barrelLen, 4.2 * s);
-  ctx.fillStyle = 'rgba(0, 229, 255, 0.45)';
-  ctx.fillRect(22 * s, -4.2 * s, barrelLen, 1.1 * s);
-
-  const brakeX = 22 * s + barrelLen - 4 * s;
-  ctx.fillStyle = skin.metal;
-  ctx.fillRect(brakeX, -6.5 * s, 12 * s, 8.2 * s);
-  ctx.strokeRect(brakeX, -6.5 * s, 12 * s, 8.2 * s);
-  ctx.fillStyle = '#0a0e18';
-  ctx.fillRect(brakeX + 3 * s, -5 * s, 2 * s, 5 * s);
-  ctx.fillRect(brakeX + 7 * s, -5 * s, 2 * s, 5 * s);
-
-  const boltSlide = Math.sin((options.boltCycle || 0) * Math.PI) * 10 * s;
-  ctx.fillStyle = '#dce4f0';
-  ctx.beginPath();
-  ctx.arc(3 * s - boltSlide, -1 * s, 2.5 * s, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#111827';
-  ctx.fillRect(-1 * s, -15 * s, 26 * s, 6.5 * s);
-  ctx.strokeRect(-1 * s, -15 * s, 26 * s, 6.5 * s);
-  ctx.fillStyle = skin.body;
-  ctx.fillRect(22 * s, -17 * s, 11 * s, 10.5 * s);
-  ctx.strokeRect(22 * s, -17 * s, 11 * s, 10.5 * s);
-  ctx.fillStyle = skin.scopeGlow;
-  ctx.fillRect(32 * s, -16 * s, 2 * s, 8.5 * s);
-
-  if (options.showScopeGlint) {
-    const t = options.time || 0;
-    const gi = Math.max(0.3, options.glintIntensity ?? 1);
-    const pulse = (0.8 + 0.25 * Math.sin(t * 22)) * gi;
-    ctx.save();
-    ctx.translate(33 * s, -11.5 * s);
-    const r = 22 * s * pulse;
-    const gg = ctx.createRadialGradient(0, 0, 1, 0, 0, r);
-    gg.addColorStop(0, 'rgba(255,255,255,0.95)');
-    gg.addColorStop(0.28, skin.scopeGlow);
-    gg.addColorStop(1, 'rgba(0,229,255,0)');
-    ctx.fillStyle = gg;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
-    ctx.lineWidth = 1.8 * s;
-    ctx.beginPath();
-    ctx.moveTo(-r * 1.4, 0);
-    ctx.lineTo(r * 1.4, 0);
-    ctx.moveTo(0, -r * 0.7);
-    ctx.lineTo(0, r * 0.7);
-    ctx.stroke();
-    ctx.restore();
-  }
-
+  drawCustomRifleSkin(ctx, {
+    skinId: resolvedGunSkin,
+    weapon,
+    s,
+    recoil,
+    boltCycle: options.boltCycle || 0,
+    showScopeGlint: Boolean(options.showScopeGlint),
+    glintIntensity: options.glintIntensity ?? 1,
+    time: options.time || 0,
+    holdingBreath: Boolean(options.holdingBreath),
+  });
   ctx.restore();
-
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
   const mLocalX = brakeX + 12 * s - recoil;
-  const mLocalY = (-2.2 * s) * facing;
+  const mLocalY = (-2.0 * s) * facing;
   const eLocalX = 6 * s - recoil;
   const eLocalY = (-5 * s) * facing;
-
   return {
     muzzleX: gripX + mLocalX * cos - mLocalY * sin,
     muzzleY: gripY + mLocalX * sin + mLocalY * cos,
@@ -2700,6 +2630,8 @@ export function drawCombatFighter(
       showScopeGlint: Boolean(pose.showScopeGlint),
       glintIntensity: pose.isEnemy ? 1.15 : 0.78,
       time: pose.time,
+      gunSkinId: pose.gunSkinId || char.gunSkinId,
+      holdingBreath: pose.holdingBreath,
     });
     recoilInfo = {
       muzzleX: pose.x + rifleLocal.muzzleX * sx,

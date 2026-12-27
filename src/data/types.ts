@@ -1,3 +1,7 @@
+import type { GunSkinId } from '../guns/gunSkins';
+
+export type { GunSkinId };
+
 export type ScreenId =
   | 'title'
   | 'arena'
@@ -129,6 +133,7 @@ export interface CharacterConfig {
   accessory: AccessoryId;
   weaponId: WeaponId;
   weaponSkin: WeaponSkinId;
+  gunSkinId?: GunSkinId;
 }
 
 export type AIArchetype =
@@ -242,6 +247,9 @@ export interface SaveData {
   league: LeagueState;
   audio: AudioSettings;
   showTouchControls: 'auto' | 'on' | 'off';
+  shots: number;
+  unlockedSkins: GunSkinId[];
+  equippedSkinId: GunSkinId;
 }
 
 export interface Rect {
@@ -303,6 +311,8 @@ export interface HUDMatchSnapshot {
   boltProgress: number;
   breath: number; // 0..100
   holdingBreath: boolean;
+  charging?: boolean;
+  chargeRatio?: number; // 0..1
   dashCooldown: number; // 0..1
   weaponName: string;
   weaponId: WeaponId;
@@ -324,4 +334,8 @@ export interface HUDMatchSnapshot {
   enemyStats: MatchStatsSide;
   matchWinner: 'player' | 'enemy' | null;
   muted: boolean;
+  shots: number;
+  unlockedSkins: GunSkinId[];
+  equippedSkinId: GunSkinId;
+  lastShotGain: { id: number; amount: number } | null;
 }

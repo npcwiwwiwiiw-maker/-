@@ -1,4 +1,5 @@
-import type { AudioSettings, WeaponSpec } from '../data/types';
+import type { AudioSettings, GunSkinId, WeaponSpec } from '../data/types';
+import { getSkinConfig } from '../guns/gunSkins';
 
 class ArenaAudioEngine {
   private ctx: AudioContext | null = null;
@@ -130,11 +131,20 @@ class ArenaAudioEngine {
     this.crowdFilter.frequency.setTargetAtTime(520, now + duration * 0.45, 0.55);
   }
 
-  public playSniperShot(weapon: WeaponSpec, pan = 0, isQuickShot = false): void {
+  public playSniperShot(
+    weapon: WeaponSpec,
+    pan = 0,
+    isQuickShot = false,
+    skinId: GunSkinId = 'plasma',
+    overcharge = false,
+    chargeRatio = 0
+  ): void {
     this.unlock();
     if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.settings.muted) return;
     const now = this.ctx.currentTime;
-    const pitchJitter = 1 + (Math.random() - 0.5) * 0.1;
+    const clampedCharge = Math.max(0, Math.min(1, chargeRatio));
+    const chargeBoost = 1 + clampedCharge * 0.28;
+    const pitchJitter = 1 + (Math.random() - 0.5) * 0.08;
     const basePitch = weapon.audioPitch * pitchJitter;
 
     const panner = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : null;
@@ -149,9 +159,18 @@ class ArenaAudioEngine {
     const thumpGain = this.ctx.createGain();
     thump.type = weapon.soundProfile === 'cannon' ? 'sawtooth' : 'triangle';
     thump.frequency.setValueAtTime(165 * basePitch, now);
-    thump.frequency.exponentialRampToValueAtTime(34 * basePitch, now + (weapon.soundProfile === 'cannon' ? 0.38 : 0.24));
-    thumpGain.gain.setValueAtTime(weapon.soundProfile === 'cannon' ? 0.9 : 0.65, now);
-    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + (weapon.soundProfile === 'cannon' ? 0.42 : 0.28));
+    thump.frequency.exponentialRampToValueAtTime(
+      34 * basePitch,
+      now + (weapon.soundProfile === 'cannon' ? 0.38 : 0.24)
+    );
+    thumpGain.gain.setValueAtTime(
+      (weapon.soundProfile === 'cannon' ? 0.9 : 0.65) * (overcharge ? 1.15 : 1) * chargeBoost,
+      now
+    );
+    thumpGain.gain.exponentialRampToValueAtTime(
+      0.001,
+      now + (weapon.soundProfile === 'cannon' ? 0.42 : 0.28)
+    );
     thump.connect(thumpGain);
     thumpGain.connect(dest);
     thump.start(now);
@@ -164,7 +183,10 @@ class ArenaAudioEngine {
     hp.type = 'highpass';
     hp.frequency.setValueAtTime(950 * basePitch, now);
     const crackGain = this.ctx.createGain();
-    crackGain.gain.setValueAtTime(weapon.soundProfile === 'cannon' ? 0.95 : 0.72, now);
+    crackGain.gain.setValueAtTime(
+      (weapon.soundProfile === 'cannon' ? 0.95 : 0.72) * (overcharge ? 1.12 : 1) * chargeBoost,
+      now
+    );
     crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
     crack.connect(hp);
     hp.connect(crackGain);
@@ -177,16 +199,80 @@ class ArenaAudioEngine {
     tail.buffer = this.noiseBuffer;
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime((weapon.soundProfile === 'cannon' ? 2400 : 1850) * basePitch, now);
+    lp.frequency.setValueAtTime(
+      (weapon.soundProfile === 'cannon' ? 2400 : 1850) * basePitch,
+      now
+    );
     lp.frequency.exponentialRampToValueAtTime(220, now + 0.65);
     const tailGain = this.ctx.createGain();
-    tailGain.gain.setValueAtTime(isQuickShot ? 0.36 : 0.44, now + 0.02);
-    tailGain.gain.exponentialRampToValueAtTime(0.001, now + (weapon.soundProfile === 'cannon' ? 0.95 : 0.65));
+    tailGain.gain.setValueAtTime((isQuickShot ? 0.36 : 0.44) * chargeBoost, now + 0.02);
+    tailGain.gain.exponentialRampToValueAtTime(
+      0.001,
+      now + (weapon.soundProfile === 'cannon' ? 0.95 : 0.65)
+    );
     tail.connect(lp);
     lp.connect(tailGain);
     tailGain.connect(dest);
     tail.start(now);
     tail.stop(now + 1.0);
+
+    // 4. AETHER-X9 5-skin WebAudio Synth signature layer (from reference synth spec)
+    this.triggerAetherSynthLayer(dest, skinId, overcharge, now, chargeBoost);
+  }
+
+  public playChargeMax(skinId: GunSkinId = 'plasma'): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    const cfg = getSkinConfig(skinId);
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(Math.max(420, cfg.sound.fPeak * 0.9), now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(880, cfg.sound.fPeak * 1.45), now + 0.12);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.14, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+
+  public playArmoryTestShot(skinId: GunSkinId, overcharge = false): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    this.triggerAetherSynthLayer(this.sfxGain, skinId, overcharge, now, 1.35);
+  }
+
+  private triggerAetherSynthLayer(
+    dest: AudioNode,
+    skinId: GunSkinId,
+    overcharge: boolean,
+    now: number,
+    gainScale = 1
+  ): void {
+    if (!this.ctx) return;
+    const cfg = getSkinConfig(skinId);
+    const s = cfg.sound;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = s.type;
+    const mult = overcharge ? 1.25 : 1;
+    osc.frequency.setValueAtTime(s.fStart * mult, now);
+    osc.frequency.exponentialRampToValueAtTime(s.fPeak * mult, now + 0.14);
+    osc.frequency.exponentialRampToValueAtTime(s.fEnd, now + 0.48);
+
+    const peakGain = (overcharge ? 0.22 : 0.15) * gainScale;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peakGain, now + 0.1);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+
+    osc.connect(gain);
+    gain.connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.52);
   }
 
   public playBoltCycle(pan = 0): void {
@@ -262,27 +348,41 @@ class ArenaAudioEngine {
     src.stop(now + 0.2);
   }
 
-  public playHitConfirm(zone: 'head' | 'body' | 'limb', isKill: boolean): void {
+  public playHitConfirm(
+    zone: 'head' | 'body' | 'limb',
+    isKill: boolean,
+    skinId: GunSkinId = 'plasma'
+  ): void {
     if (!this.ctx || !this.sfxGain || this.settings.muted) return;
     const now = this.ctx.currentTime;
     if (zone === 'head') {
-      // Crisp metallic headshot ding
+      // Crisp metallic headshot ding + skin harmonic accent
       const o1 = this.ctx.createOscillator();
       const o2 = this.ctx.createOscillator();
       const g = this.ctx.createGain();
-      o1.type = 'triangle';
+      o1.type = skinId === 'cryo' ? 'sine' : skinId === 'void' ? 'square' : 'triangle';
       o2.type = 'sine';
-      o1.frequency.setValueAtTime(1480, now);
-      o2.frequency.setValueAtTime(2960, now);
-      g.gain.setValueAtTime(0.32, now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      const f1 =
+        skinId === 'cryo'
+          ? 1820
+          : skinId === 'sakura'
+          ? 1620
+          : skinId === 'void'
+          ? 1420
+          : skinId === 'lava'
+          ? 1240
+          : 1520;
+      o1.frequency.setValueAtTime(f1, now);
+      o2.frequency.setValueAtTime(f1 * 2, now);
+      g.gain.setValueAtTime(0.3, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
       o1.connect(g);
       o2.connect(g);
       g.connect(this.sfxGain);
       o1.start(now);
       o2.start(now);
-      o1.stop(now + 0.28);
-      o2.stop(now + 0.28);
+      o1.stop(now + 0.3);
+      o2.stop(now + 0.3);
       this.swellCrowd(isKill ? 1.0 : 0.72, isKill ? 2.4 : 1.3);
     } else {
       const o = this.ctx.createOscillator();
@@ -433,6 +533,42 @@ class ArenaAudioEngine {
       window.clearInterval(this.musicTimer);
       this.musicTimer = null;
     }
+  }
+
+  public playSkinUnlock(): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator();
+      const g = this.ctx!.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + i * 0.055);
+      g.gain.setValueAtTime(0.16, now + i * 0.055);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 0.28);
+      osc.connect(g);
+      g.connect(this.sfxGain!);
+      osc.start(now + i * 0.055);
+      osc.stop(now + i * 0.055 + 0.3);
+    });
+  }
+
+  public playSkinEquip(): void {
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || this.settings.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(640, now);
+    osc.frequency.exponentialRampToValueAtTime(960, now + 0.08);
+    g.gain.setValueAtTime(0.15, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.13);
   }
 }
 

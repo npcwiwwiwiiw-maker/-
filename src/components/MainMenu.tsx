@@ -1,30 +1,36 @@
 import { useEffect, useRef } from 'react';
-import { Award, Calendar, SlidersHorizontal, Trophy, UserRound, Volume2, VolumeX } from 'lucide-react';
+import { Award, Calendar, SlidersHorizontal, Sparkles, Trophy, UserRound, Volume2, VolumeX } from 'lucide-react';
 import type { AudioSettings, CharacterConfig, LeagueState, ScreenId } from '../data/types';
 import { drawArenaStageFloor, drawGrandArenaBackground } from '../systems/arenaRenderer';
 import { drawCombatFighter } from '../systems/characterRenderer';
 import { GROUND_Y } from '../engine/arenaMap';
 import { getNextPlayerMatch } from '../systems/league';
-import { DiamondFrame, RibbonTag, RoundStepStrip } from './TacticalUI';
+import { DiamondFrame, RibbonTag, RoundStepStrip, ShotsCurrencyBadge } from './TacticalUI';
 
 interface MainMenuProps {
   playerChar: CharacterConfig;
   league: LeagueState;
   audio: AudioSettings;
+  shots: number;
+  paused?: boolean;
   onNavigate: (screen: ScreenId) => void;
   onPlayMatch: () => void;
   onToggleMute: () => void;
   onOpenAudio: () => void;
+  onOpenArmory: () => void;
 }
 
 export function MainMenu({
   playerChar,
   league,
   audio,
+  shots,
+  paused = false,
   onNavigate,
   onPlayMatch,
   onToggleMute,
   onOpenAudio,
+  onOpenArmory,
 }: MainMenuProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const nextMatch = getNextPlayerMatch(league);
@@ -58,8 +64,10 @@ export function MainMenu({
     window.addEventListener('resize', resize);
 
     const draw = (ts: number) => {
-      raf = requestAnimationFrame(draw);
-      if (ts - lastFrameTs < 48) return;
+      if (!paused) {
+        raf = requestAnimationFrame(draw);
+      }
+      if (ts - lastFrameTs < 48 && lastFrameTs !== 0) return;
       lastFrameTs = ts;
       const t = (ts - startTs) / 1000;
       const w = window.innerWidth;
@@ -138,16 +146,21 @@ export function MainMenu({
     };
 
     let lastFrameTs = 0;
-    raf = requestAnimationFrame(draw);
+    if (paused) {
+      draw(startTs);
+    } else {
+      raf = requestAnimationFrame(draw);
+    }
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
     };
-  }, [playerChar, rivalTeam]);
+  }, [playerChar, rivalTeam, paused]);
 
   // Enter / Space launches straight into the match
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (paused) return;
       if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
         if (league.seasonComplete) {
@@ -159,7 +172,7 @@ export function MainMenu({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [league.seasonComplete, onNavigate, onPlayMatch]);
+  }, [league.seasonComplete, onNavigate, onPlayMatch, paused]);
 
   return (
     <div className="relative w-full h-screen min-h-[600px] overflow-hidden bg-[#050814] select-none">
@@ -175,6 +188,17 @@ export function MainMenu({
 
       {/* Minimal Top Utility Controls */}
       <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
+        <ShotsCurrencyBadge shots={shots} />
+        <button
+          type="button"
+          onClick={onOpenArmory}
+          data-testid="menu-armory-btn"
+          aria-label="เปิดร้านสกินปืน SKIN / ARMORY"
+          className="h-10 px-3 flex items-center gap-1.5 bg-[#081229]/92 border border-[#38BDF8]/65 hover:border-white hover:bg-[#0F214C] text-white text-xs font-display font-bold tracking-wider chamfer-slant transition-colors"
+        >
+          <Sparkles className="w-3.5 h-3.5 text-[#FDE68A]" />
+          <span>SKIN / ARMORY</span>
+        </button>
         <button
           type="button"
           onClick={onOpenAudio}

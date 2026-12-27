@@ -1,8 +1,24 @@
 import type { SaveData, CharacterConfig, LeagueState } from './types';
 import { DEFAULT_PLAYER_CHARACTER, createDefaultTeams } from './catalog';
+import {
+  DEFAULT_GUN_SKIN_ID,
+  GUN_SKIN_ORDER,
+  migrateGunSkinId,
+  type GunSkinId,
+} from '../guns/gunSkins';
 import { createNewLeague } from '../systems/league';
 
 const STORAGE_KEY = 'one_shot_one_crown_save_v1';
+
+function sanitizeSkins(list: unknown): GunSkinId[] {
+  const set = new Set<GunSkinId>([DEFAULT_GUN_SKIN_ID]);
+  if (Array.isArray(list)) {
+    for (const item of list) {
+      set.add(migrateGunSkinId(item));
+    }
+  }
+  return GUN_SKIN_ORDER.filter((id) => set.has(id));
+}
 
 export function createDefaultSaveData(): SaveData {
   const playerChar = { ...DEFAULT_PLAYER_CHARACTER };
@@ -19,6 +35,9 @@ export function createDefaultSaveData(): SaveData {
       music: 0.45,
     },
     showTouchControls: 'auto',
+    shots: 0,
+    unlockedSkins: [DEFAULT_GUN_SKIN_ID],
+    equippedSkinId: DEFAULT_GUN_SKIN_ID,
   };
 }
 
@@ -31,12 +50,28 @@ export function loadSaveData(): SaveData {
       return createDefaultSaveData();
     }
     const defaults = createDefaultSaveData();
+    const unlockedSkins = sanitizeSkins(parsed.unlockedSkins);
+    const migratedEquipped = migrateGunSkinId(parsed.equippedSkinId);
+    const equippedSkinId = unlockedSkins.includes(migratedEquipped)
+      ? migratedEquipped
+      : DEFAULT_GUN_SKIN_ID;
+    const shots =
+      typeof parsed.shots === 'number' && Number.isFinite(parsed.shots)
+        ? Math.max(0, Math.floor(parsed.shots))
+        : 0;
     return {
       version: 1,
-      playerCharacter: { ...defaults.playerCharacter, ...parsed.playerCharacter },
+      playerCharacter: {
+        ...defaults.playerCharacter,
+        ...parsed.playerCharacter,
+        gunSkinId: equippedSkinId,
+      },
       league: parsed.league as LeagueState,
       audio: { ...defaults.audio, ...(parsed.audio || {}) },
       showTouchControls: parsed.showTouchControls || 'auto',
+      shots,
+      unlockedSkins,
+      equippedSkinId,
     };
   } catch {
     return createDefaultSaveData();

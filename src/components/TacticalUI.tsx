@@ -303,6 +303,8 @@ export function RoundStepStrip({
 export function ArcBreathGauge({
   breathPct,
   holdingBreath,
+  charging = false,
+  chargeRatio = 0,
   dashReady,
   aiming,
   reloading,
@@ -310,12 +312,19 @@ export function ArcBreathGauge({
 }: {
   breathPct: number;
   holdingBreath: boolean;
+  charging?: boolean;
+  chargeRatio?: number;
   dashReady: boolean;
   aiming: boolean;
   reloading: boolean;
   labelValue: string | number;
 }) {
-  const clamped = Math.max(0, Math.min(1, breathPct / 100));
+  const chargePctNum = Math.max(0, Math.min(100, Math.round(chargeRatio * 100)));
+  const clamped = charging
+    ? Math.max(0, Math.min(1, chargeRatio))
+    : Math.max(0, Math.min(1, breathPct / 100));
+  const displayLabel = charging ? `${chargePctNum}%` : labelValue;
+
   // Shallow concave arc from (24,18) curving down through (110,48) to (196,18)
   const pathD = 'M 24 18 Q 110 56 196 18';
   const totalLen = 186;
@@ -328,18 +337,23 @@ export function ArcBreathGauge({
 
   const droplets = [
     { x: 64, y: 45, active: dashReady, color: '#0EA5E9', title: 'แดชพร้อม' },
-    { x: 110, y: 52, active: aiming || holdingBreath, color: '#2563EB', title: 'โฟกัสเล็ง' },
+    { x: 110, y: 52, active: aiming || holdingBreath || charging, color: charging ? '#F59E0B' : '#2563EB', title: 'โฟกัสเล็ง' },
     { x: 156, y: 45, active: !reloading, color: '#F8FAFC', title: 'กระสุนพร้อม' },
   ];
 
   return (
-    <div className="relative w-[220px] h-[64px] flex flex-col items-center justify-end pointer-events-none select-none">
+    <div
+      data-testid="arc-breath-charge-gauge"
+      data-charging={charging ? 'true' : 'false'}
+      data-charge-pct={chargePctNum}
+      className="relative w-[220px] h-[64px] flex flex-col items-center justify-end pointer-events-none select-none"
+    >
       <svg viewBox="0 0 220 66" className="w-full h-full overflow-visible" aria-hidden="true">
         <defs>
           <linearGradient id="arcBreathGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#0EA5E9" />
-            <stop offset="55%" stopColor={holdingBreath ? '#FDE047' : '#2563EB'} />
-            <stop offset="100%" stopColor="#67E8F9" />
+            <stop offset="0%" stopColor={charging ? '#F59E0B' : '#0EA5E9'} />
+            <stop offset="55%" stopColor={charging || holdingBreath ? '#FDE047' : '#2563EB'} />
+            <stop offset="100%" stopColor={charging ? '#FFFFFF' : '#67E8F9'} />
           </linearGradient>
           <filter id="whitePipGlow" x="-60%" y="-60%" width="220%" height="220%">
             <feGaussianBlur stdDeviation="2.5" result="blur" />
@@ -376,17 +390,27 @@ export function ArcBreathGauge({
           />
         )}
         {/* Readout pill centered above arc curve */}
-        <rect x="86" y="4" width="48" height="20" rx="3" fill="#071024" fillOpacity="0.92" stroke="rgba(241,245,249,0.4)" strokeWidth="1" />
+        <rect
+          x="84"
+          y="4"
+          width="52"
+          height="20"
+          rx="3"
+          fill="#071024"
+          fillOpacity="0.92"
+          stroke={charging ? 'rgba(253,224,71,0.8)' : 'rgba(241,245,249,0.4)'}
+          strokeWidth="1"
+        />
         <text
           x="110"
           y="18"
           textAnchor="middle"
-          fill="#FFFFFF"
+          fill={charging ? '#FDE047' : '#FFFFFF'}
           fontSize="12"
           fontWeight="800"
           fontFamily="JetBrains Mono, monospace"
         >
-          {labelValue}
+          {displayLabel}
         </text>
         {/* 3 signature teardrop indicators */}
         {droplets.map((d, i) => (
@@ -401,6 +425,23 @@ export function ArcBreathGauge({
           </g>
         ))}
       </svg>
+      {charging ? (
+        <span
+          data-testid="hud-charge-active"
+          className="absolute -top-4 left-1/2 -translate-x-1/2 px-2 py-0.5 bg-[#FDE047] text-[#071024] font-mono text-[9px] font-extrabold tracking-widest uppercase chamfer-sm shadow-[0_0_12px_rgba(253,224,71,0.75)] whitespace-nowrap"
+        >
+          {chargePctNum >= 99 ? 'MAX CHARGE' : `CHARGING ${chargePctNum}%`}
+        </span>
+      ) : (
+        holdingBreath && (
+          <span
+            data-testid="hud-overcharge-active"
+            className="absolute -top-4 left-1/2 -translate-x-1/2 px-2 py-0.5 bg-[#FDE047] text-[#071024] font-mono text-[9px] font-extrabold tracking-widest uppercase chamfer-sm shadow-[0_0_12px_rgba(253,224,71,0.75)] whitespace-nowrap"
+          >
+            OVERCHARGE
+          </span>
+        )
+      )}
     </div>
   );
 }
@@ -425,7 +466,7 @@ export function RadialAmmoRing({
   weaponName: string;
   stanceLabel: string;
   interactive?: boolean;
-  onReload?: (down: boolean) => void;
+  onReload?: (pointerId: number, down: boolean) => void;
 }) {
   const segCount = Math.max(1, magSize);
   const r = 27;
@@ -436,16 +477,53 @@ export function RadialAmmoRing({
   return (
     <div className="flex items-center gap-2.5 bg-[#060C1E]/90 border border-white/18 chamfer-sm px-2.5 sm:px-3 py-2 shadow-[0_6px_22px_rgba(0,0,0,0.55)]">
       {/* Flanking badge: Reload (R) — interactive button on touch devices */}
-      <div className={`${interactive ? 'flex' : 'hidden sm:flex'} flex-col items-center gap-0.5`}>
+      <div
+        data-hud-interactive={interactive ? 'true' : undefined}
+        className={`${interactive ? 'flex' : 'hidden sm:flex'} flex-col items-center gap-0.5`}
+      >
         <button
           type="button"
           tabIndex={-1}
           aria-label="รีโหลด [R]"
           disabled={!interactive}
-          onPointerDown={interactive && onReload ? () => onReload(true) : undefined}
-          onPointerUp={interactive && onReload ? () => onReload(false) : undefined}
-          onPointerCancel={interactive && onReload ? () => onReload(false) : undefined}
-          className={`${interactive ? 'w-9 h-9 pointer-events-auto active:scale-95' : 'w-7 h-7 pointer-events-none'} rounded-full flex items-center justify-center border-2 transition-transform ${
+          onPointerDown={
+            interactive && onReload
+              ? (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore capture errors
+                  }
+                  onReload(e.pointerId, true);
+                }
+              : undefined
+          }
+          onPointerUp={
+            interactive && onReload
+              ? (e) => {
+                  e.stopPropagation();
+                  onReload(e.pointerId, false);
+                }
+              : undefined
+          }
+          onPointerCancel={
+            interactive && onReload
+              ? (e) => {
+                  e.stopPropagation();
+                  onReload(e.pointerId, false);
+                }
+              : undefined
+          }
+          onLostPointerCapture={
+            interactive && onReload
+              ? (e) => {
+                  onReload(e.pointerId, false);
+                }
+              : undefined
+          }
+          className={`${interactive ? 'w-9 h-9 pointer-events-auto active:scale-95 touch-none' : 'w-7 h-7 pointer-events-none'} rounded-full flex items-center justify-center border-2 transition-transform ${
             reloading
               ? 'bg-[#D4AF37]/25 border-[#FDE047] text-[#FDE047]'
               : 'bg-[#0C1733] border-white/45 text-white shadow-[0_0_10px_rgba(56,189,248,0.28)]'
@@ -528,18 +606,36 @@ export function DiamondActionCluster({
   holdingBreath: boolean;
   breathPct: number;
   interactive?: boolean;
-  onPress?: (key: 'dash' | 'quickShot' | 'holdBreath' | 'fire' | 'jump' | 'crouch', down: boolean) => void;
+  onPress?: (
+    key: 'dash' | 'quickShot' | 'holdBreath' | 'fire' | 'jump' | 'crouch',
+    pointerId: number,
+    down: boolean
+  ) => void;
 }) {
   const makeHandlers = (k: 'dash' | 'quickShot' | 'holdBreath' | 'fire' | 'jump' | 'crouch') =>
     interactive && onPress
       ? {
           onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
             e.preventDefault();
-            onPress(k, true);
+            e.stopPropagation();
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Ignore capture errors
+            }
+            onPress(k, e.pointerId, true);
           },
-          onPointerUp: () => onPress(k, false),
-          onPointerCancel: () => onPress(k, false),
-          onPointerLeave: () => onPress(k, false),
+          onPointerUp: (e: PointerEvent<HTMLButtonElement>) => {
+            e.stopPropagation();
+            onPress(k, e.pointerId, false);
+          },
+          onPointerCancel: (e: PointerEvent<HTMLButtonElement>) => {
+            e.stopPropagation();
+            onPress(k, e.pointerId, false);
+          },
+          onLostPointerCapture: (e: PointerEvent<HTMLButtonElement>) => {
+            onPress(k, e.pointerId, false);
+          },
         }
       : {};
 
@@ -551,7 +647,7 @@ export function DiamondActionCluster({
       'w-10 h-10 rounded-full flex flex-col items-center justify-center border-2 pointer-events-auto active:scale-95 transition-transform touch-none';
 
     return (
-      <div className="flex items-end gap-2 select-none">
+      <div data-hud-interactive="true" className="flex items-end gap-2 select-none">
         {/* Flanking circular tactical icons (reference radial motif) */}
         <div className="flex flex-col items-center gap-2 pb-2">
           <button
@@ -738,3 +834,36 @@ export function DiamondActionCluster({
     </div>
   );
 }
+
+export function ShotsCurrencyBadge({
+  shots,
+  gainDelta,
+  compact = false,
+}: {
+  shots: number;
+  gainDelta?: number | null;
+  compact?: boolean;
+}) {
+  return (
+    <div className="relative inline-flex items-center gap-1.5 bg-[#081229]/95 border border-[#FDE68A]/55 px-2.5 py-1.5 chamfer-slant shadow-[0_4px_14px_rgba(0,0,0,0.45)]">
+      <Crosshair className="w-3.5 h-3.5 text-[#FDE68A] shrink-0" />
+      <span
+        data-testid="shots-balance-value"
+        className={`font-mono font-extrabold text-[#FDE68A] tabular-nums leading-none ${
+          compact ? 'text-xs' : 'text-sm'
+        }`}
+      >
+        {shots}
+      </span>
+      <span className="text-[10px] font-bold tracking-wider text-slate-200 leading-none">
+        SHOTS
+      </span>
+      {gainDelta && gainDelta > 0 && (
+        <span className="absolute -bottom-6 right-0 px-2 py-0.5 bg-[#D4AF37] text-[#071024] font-mono text-[10px] font-extrabold chamfer-sm shadow-[0_0_12px_rgba(253,230,138,0.8)] animate-bounce whitespace-nowrap">
+          +{gainDelta} SHOTS
+        </span>
+      )}
+    </div>
+  );
+}
+

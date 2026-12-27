@@ -145,8 +145,8 @@ export function segmentIntersectsCircle(
 }
 
 /**
- * Computes anatomical hitboxes (Head, Body, Limbs) for a 7.5-head fashion-model character.
- * Feet rest at (x, y). Height stands ~142px (standing) or ~92px (crouching behind low cover).
+ * Computes anatomical hitboxes (Head, Body, Limbs) synced to the s=0.44 rendered fighter rig.
+ * Feet rest at (x, y). Standing head center sits ~y-132, crouching ~y-110, sliding ~y-72.
  */
 export function getActorHitboxes(
   x: number,
@@ -157,41 +157,41 @@ export function getActorHitboxes(
 ): HitboxZones {
   if (sliding) {
     return {
-      head: { cx: x - facing * 18, cy: y - 56, r: 15 },
-      body: { x: x - 28, y: y - 48, w: 52, h: 28 },
+      head: { cx: x - facing * 14, cy: y - 72, r: 16.5 },
+      body: { x: x - 26, y: y - 54, w: 50, h: 30 },
       limbs: [{ x: x - 16 + facing * 24, y: y - 28, w: 46, h: 24 }],
     };
   }
   if (crouching) {
     return {
-      head: { cx: x + facing * 6, cy: y - 80, r: 15.5 },
-      body: { x: x - 17, y: y - 66, w: 34, h: 38 },
+      head: { cx: x + facing * 5, cy: y - 110, r: 17.5 },
+      body: { x: x - 17, y: y - 92, w: 34, h: 52 },
       limbs: [
-        { x: x - 22, y: y - 32, w: 44, h: 32 },
-        { x: x + facing * 8 - 10, y: y - 64, w: 22, h: 16 },
+        { x: x - 22, y: y - 40, w: 44, h: 40 },
+        { x: x + facing * 6 - 12, y: y - 86, w: 28, h: 18 },
       ],
     };
   }
-  // Standing 7.5-head proportions (~142px tall)
+  // Standing proportions (~150px tall at s = 0.44)
   return {
-    head: { cx: x + facing * 2, cy: y - 128, r: 16 },
-    body: { x: x - 17, y: y - 112, w: 34, h: 56 },
+    head: { cx: x + facing * 2, cy: y - 132, r: 17.5 },
+    body: { x: x - 17, y: y - 114, w: 34, h: 58 },
     limbs: [
       { x: x - 18, y: y - 58, w: 36, h: 58 }, // legs
-      { x: x - 24, y: y - 108, w: 48, h: 22 }, // arms envelope
+      { x: x - 22, y: y - 108, w: 44, h: 22 }, // arms envelope below neck/chin
     ],
   };
 }
 
 /**
  * Swept CCD raycast against an actor's anatomical hitboxes.
- * Priority: Head (smallest t, or tie-break in favor of head) -> Body -> Limbs.
+ * Priority: Head (with generous guard margin against shoulder/arm/chin boundary steals) -> Body -> Limbs.
  */
 export function sweptRayHitActor(
   p0: Vec2,
   p1: Vec2,
   hitboxes: HitboxZones
-): { hit: boolean; t: number; zone: HitZoneName; point: Vec2; normal: Vec2 } {
+): { hit: boolean; t: number; zone: HitZoneName; isHeadshot: boolean; point: Vec2; normal: Vec2 } {
   let bestT = Infinity;
   let bestZone: HitZoneName = 'body';
   let bestPt = p1;
@@ -211,17 +211,19 @@ export function sweptRayHitActor(
     bestN = headRes.normal;
   }
 
+  const headGuardMargin = bestZone === 'head' ? 0.055 : 0.015;
   const bodyRes = segmentIntersectsAABB(p0, p1, hitboxes.body);
-  if (bodyRes.hit && bodyRes.t < bestT - 0.015) {
+  if (bodyRes.hit && bodyRes.t < bestT - headGuardMargin) {
     bestT = bodyRes.t;
     bestZone = 'body';
     bestPt = bodyRes.point;
     bestN = bodyRes.normal;
   }
 
+  const limbGuardMargin = bestZone === 'head' ? 0.06 : 0.02;
   for (const limb of hitboxes.limbs) {
     const lRes = segmentIntersectsAABB(p0, p1, limb);
-    if (lRes.hit && lRes.t < bestT - 0.02) {
+    if (lRes.hit && lRes.t < bestT - limbGuardMargin) {
       bestT = lRes.t;
       bestZone = 'limb';
       bestPt = lRes.point;
@@ -230,16 +232,24 @@ export function sweptRayHitActor(
   }
 
   if (bestT <= 1) {
-    return { hit: true, t: bestT, zone: bestZone, point: bestPt, normal: bestN };
+    return {
+      hit: true,
+      t: bestT,
+      zone: bestZone,
+      isHeadshot: bestZone === 'head',
+      point: bestPt,
+      normal: bestN,
+    };
   }
-  return { hit: false, t: 1, zone: 'body', point: p1, normal: { x: 0, y: 0 } };
+  return { hit: false, t: 1, zone: 'body', isHeadshot: false, point: p1, normal: { x: 0, y: 0 } };
 }
 
 export function calculateDamage(
   weapon: WeaponSpec,
   zone: HitZoneName,
   penetratedFactor: number,
-  suddenDeath: boolean
+  suddenDeath: boolean,
+  chargeRatio = 0
 ): number {
   const mult =
     zone === 'head'
@@ -248,7 +258,9 @@ export function calculateDamage(
       ? weapon.limbMult
       : 1.0;
   const sdMult = suddenDeath ? 1.45 : 1.0;
-  return Math.max(1, Math.round(weapon.damage * mult * penetratedFactor * sdMult));
+  const clampedCharge = Number.isFinite(chargeRatio) ? Math.max(0, Math.min(1, chargeRatio)) : 0;
+  const chargeMult = 1 + clampedCharge * 0.55;
+  return Math.max(1, Math.round(weapon.damage * mult * penetratedFactor * sdMult * chargeMult));
 }
 
 export function applyDamageToTarget(

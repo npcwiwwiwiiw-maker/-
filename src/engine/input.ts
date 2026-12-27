@@ -1,3 +1,21 @@
+export const CHARGE_TAP_THRESHOLD_SEC = 0.14;
+export const CHARGE_FULL_DURATION_SEC = 1.0;
+
+export function computeChargeRatio(holdSec: number): number {
+  if (!Number.isFinite(holdSec) || holdSec < CHARGE_TAP_THRESHOLD_SEC) return 0;
+  return Math.max(0, Math.min(1, (holdSec - CHARGE_TAP_THRESHOLD_SEC) / CHARGE_FULL_DURATION_SEC));
+}
+
+export type TouchButtonKey =
+  | 'crouch'
+  | 'jump'
+  | 'dash'
+  | 'fire'
+  | 'quickShot'
+  | 'holdBreath'
+  | 'reload'
+  | 'aimingActive';
+
 export interface TouchState {
   moveX: number; // -1..1
   aimX: number; // screen or delta aim
@@ -12,10 +30,18 @@ export interface TouchState {
   reload: boolean;
 }
 
+export interface ReleasedShotEvent {
+  source: 'canvas' | 'touch_fire';
+  anchorClientX: number;
+  anchorClientY: number;
+  chargeRatio: number;
+  charged: boolean;
+}
+
 /**
  * Zero Key-Ghosting / Lock-Free Multi-Key & Multi-Touch Input Manager.
- * Tracks every held keyboard code in a Set, edge-triggered justPressed events,
- * 120ms input buffers for responsive platforming/shooting, and automatic clear on blur.
+ * Tracks independent pointerId sets per HUD button so multiple touch buttons + stick + screen charge
+ * operate concurrently without conflicts, and drives Smart Tap-vs-Hold charging on canvas & touch fire.
  */
 export class InputManager {
   private heldKeys = new Set<string>();
@@ -24,9 +50,24 @@ export class InputManager {
   private mouseJustPressed = new Set<number>();
   private buffers = new Map<string, number>();
 
+  private touchPointers = new Map<TouchButtonKey, Set<number>>();
+  private rmbPointerIds = new Set<number>();
+
+  private arenaCharge = {
+    active: false,
+    pointerId: null as number | null,
+    pointerType: 'mouse' as string,
+    anchorClientX: 0,
+    anchorClientY: 0,
+    holdSec: 0,
+  };
+  private touchFireHoldSec = 0;
+  private queuedShots: ReleasedShotEvent[] = [];
+
   public pointerScreenX = 0;
   public pointerScreenY = 0;
   public hasPointerMoved = false;
+  public modalOpen = false;
 
   public touch: TouchState = {
     moveX: 0,
@@ -52,14 +93,43 @@ export class InputManager {
 
   private boundKeyDown: (e: KeyboardEvent) => void;
   private boundKeyUp: (e: KeyboardEvent) => void;
-  private boundMouseDown: (e: MouseEvent) => void;
-  private boundMouseUp: (e: MouseEvent) => void;
-  private boundMouseMove: (e: MouseEvent) => void;
+  private boundCanvasPointerDown: (e: PointerEvent) => void;
+  private boundCanvasLostCapture: (e: PointerEvent) => void;
+  private boundWindowPointerMove: (e: PointerEvent) => void;
+  private boundWindowPointerUp: (e: PointerEvent) => void;
   private boundContextMenu: (e: MouseEvent) => void;
   private boundClearAll: () => void;
 
+  private releaseArenaPointer(pointerId: number): void {
+    if (!this.arenaCharge.active || this.arenaCharge.pointerId !== pointerId) return;
+    const holdSec = this.arenaCharge.holdSec;
+    const chargeRatio = computeChargeRatio(holdSec);
+    this.queuedShots.push({
+      source: 'canvas',
+      anchorClientX: this.arenaCharge.anchorClientX,
+      anchorClientY: this.arenaCharge.anchorClientY,
+      chargeRatio,
+      charged: holdSec >= CHARGE_TAP_THRESHOLD_SEC,
+    });
+    this.arenaCharge = {
+      active: false,
+      pointerId: null,
+      pointerType: 'mouse',
+      anchorClientX: 0,
+      anchorClientY: 0,
+      holdSec: 0,
+    };
+    this.mouseHeld.delete(0);
+    try {
+      this.targetEl?.releasePointerCapture?.(pointerId);
+    } catch {
+      // Ignore release errors
+    }
+  }
+
   constructor(private targetEl: HTMLElement | null = null) {
     this.boundKeyDown = (e) => {
+      if (this.modalOpen) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
@@ -81,30 +151,78 @@ export class InputManager {
       this.heldKeys.delete(e.code);
     };
 
-    this.boundMouseDown = (e) => {
+    this.boundCanvasPointerDown = (e) => {
+      if (this.modalOpen) return;
       if (e.target instanceof HTMLElement && e.target.closest('[data-hud-interactive="true"]')) {
         return;
       }
-      if (!this.mouseHeld.has(e.button)) {
-        this.mouseJustPressed.add(e.button);
-        if (e.button === 0) {
-          this.buffers.set('fire', 0.12);
+      // Right mouse button scopes/aims without firing or charging
+      if (e.pointerType === 'mouse' && e.button === 2) {
+        this.rmbPointerIds.add(e.pointerId);
+        this.mouseHeld.add(2);
+        this.mouseJustPressed.add(2);
+        return;
+      }
+      // Ignore secondary mouse buttons (middle, back/forward)
+      if (e.pointerType === 'mouse' && e.button !== 0) {
+        return;
+      }
+      e.preventDefault();
+      try {
+        this.targetEl?.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore if element cannot capture synthetic pointer
+      }
+      if (!this.arenaCharge.active) {
+        this.arenaCharge = {
+          active: true,
+          pointerId: e.pointerId,
+          pointerType: e.pointerType || 'mouse',
+          anchorClientX: e.clientX,
+          anchorClientY: e.clientY,
+          holdSec: 0,
+        };
+      }
+      this.mouseHeld.add(0);
+      this.mouseJustPressed.add(0);
+      this.pointerScreenX = e.clientX;
+      this.pointerScreenY = e.clientY;
+      this.hasPointerMoved = true;
+    };
+
+    this.boundCanvasLostCapture = (e) => {
+      this.releaseArenaPointer(e.pointerId);
+    };
+
+    this.boundWindowPointerMove = (e) => {
+      if (
+        e.pointerType === 'mouse' &&
+        e.buttons === 0 &&
+        this.arenaCharge.active &&
+        this.arenaCharge.pointerType === 'mouse' &&
+        this.arenaCharge.pointerId === e.pointerId
+      ) {
+        this.releaseArenaPointer(e.pointerId);
+      }
+      // Update reticle cursor for hover mouse movement or keep locked at initial press coordinate while charging
+      if (e.pointerType === 'mouse') {
+        this.pointerScreenX = e.clientX;
+        this.pointerScreenY = e.clientY;
+        this.hasPointerMoved = true;
+      } else if (this.arenaCharge.active && this.arenaCharge.pointerId === e.pointerId) {
+        this.pointerScreenX = this.arenaCharge.anchorClientX;
+        this.pointerScreenY = this.arenaCharge.anchorClientY;
+      }
+    };
+
+    this.boundWindowPointerUp = (e) => {
+      if (this.rmbPointerIds.has(e.pointerId)) {
+        this.rmbPointerIds.delete(e.pointerId);
+        if (this.rmbPointerIds.size === 0) {
+          this.mouseHeld.delete(2);
         }
       }
-      this.mouseHeld.add(e.button);
-      this.pointerScreenX = e.clientX;
-      this.pointerScreenY = e.clientY;
-      this.hasPointerMoved = true;
-    };
-
-    this.boundMouseUp = (e) => {
-      this.mouseHeld.delete(e.button);
-    };
-
-    this.boundMouseMove = (e) => {
-      this.pointerScreenX = e.clientX;
-      this.pointerScreenY = e.clientY;
-      this.hasPointerMoved = true;
+      this.releaseArenaPointer(e.pointerId);
     };
 
     this.boundContextMenu = (e) => {
@@ -136,9 +254,13 @@ export class InputManager {
   public attach(): void {
     window.addEventListener('keydown', this.boundKeyDown, { passive: false });
     window.addEventListener('keyup', this.boundKeyUp);
-    window.addEventListener('mousedown', this.boundMouseDown);
-    window.addEventListener('mouseup', this.boundMouseUp);
-    window.addEventListener('mousemove', this.boundMouseMove);
+    this.targetEl?.addEventListener('pointerdown', this.boundCanvasPointerDown, { passive: false });
+    this.targetEl?.addEventListener('pointerup', this.boundWindowPointerUp);
+    this.targetEl?.addEventListener('pointercancel', this.boundWindowPointerUp);
+    this.targetEl?.addEventListener('lostpointercapture', this.boundCanvasLostCapture);
+    window.addEventListener('pointermove', this.boundWindowPointerMove);
+    window.addEventListener('pointerup', this.boundWindowPointerUp);
+    window.addEventListener('pointercancel', this.boundWindowPointerUp);
     window.addEventListener('contextmenu', this.boundContextMenu);
     window.addEventListener('blur', this.boundClearAll);
     document.addEventListener('visibilitychange', this.boundClearAll);
@@ -147,9 +269,13 @@ export class InputManager {
   public detach(): void {
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
-    window.removeEventListener('mousedown', this.boundMouseDown);
-    window.removeEventListener('mouseup', this.boundMouseUp);
-    window.removeEventListener('mousemove', this.boundMouseMove);
+    this.targetEl?.removeEventListener('pointerdown', this.boundCanvasPointerDown);
+    this.targetEl?.removeEventListener('pointerup', this.boundWindowPointerUp);
+    this.targetEl?.removeEventListener('pointercancel', this.boundWindowPointerUp);
+    this.targetEl?.removeEventListener('lostpointercapture', this.boundCanvasLostCapture);
+    window.removeEventListener('pointermove', this.boundWindowPointerMove);
+    window.removeEventListener('pointerup', this.boundWindowPointerUp);
+    window.removeEventListener('pointercancel', this.boundWindowPointerUp);
     window.removeEventListener('contextmenu', this.boundContextMenu);
     window.removeEventListener('blur', this.boundClearAll);
     document.removeEventListener('visibilitychange', this.boundClearAll);
@@ -161,6 +287,18 @@ export class InputManager {
     this.mouseHeld.clear();
     this.mouseJustPressed.clear();
     this.buffers.clear();
+    this.touchPointers.clear();
+    this.rmbPointerIds.clear();
+    this.arenaCharge = {
+      active: false,
+      pointerId: null,
+      pointerType: 'mouse',
+      anchorClientX: 0,
+      anchorClientY: 0,
+      holdSec: 0,
+    };
+    this.touchFireHoldSec = 0;
+    this.queuedShots = [];
     this.touch.moveX = 0;
     this.touch.crouch = false;
     this.touch.jump = false;
@@ -169,6 +307,25 @@ export class InputManager {
     this.touch.quickShot = false;
     this.touch.holdBreath = false;
     this.touch.reload = false;
+    this.touch.aimingActive = false;
+  }
+
+  /**
+   * PointerId-isolated touch button setter so simultaneous multi-finger presses on separate
+   * controls never cancel or overwrite one another.
+   */
+  public setTouchButton(key: TouchButtonKey, pointerId: number, down: boolean): void {
+    let set = this.touchPointers.get(key);
+    if (!set) {
+      set = new Set<number>();
+      this.touchPointers.set(key, set);
+    }
+    if (down) {
+      set.add(pointerId);
+    } else {
+      set.delete(pointerId);
+    }
+    this.touch[key] = set.size > 0;
   }
 
   public tickBuffers(dt: number): void {
@@ -177,9 +334,27 @@ export class InputManager {
       if (next <= 0) this.buffers.delete(k);
       else this.buffers.set(k, next);
     }
+
+    if (this.arenaCharge.active) {
+      this.arenaCharge.holdSec += dt;
+    }
+
+    if (this.touch.fire) {
+      this.touchFireHoldSec += dt;
+    } else if (this.prevTouch.fire) {
+      const holdSec = this.touchFireHoldSec;
+      this.queuedShots.push({
+        source: 'touch_fire',
+        anchorClientX: this.pointerScreenX,
+        anchorClientY: this.pointerScreenY,
+        chargeRatio: computeChargeRatio(holdSec),
+        charged: holdSec >= CHARGE_TAP_THRESHOLD_SEC,
+      });
+      this.touchFireHoldSec = 0;
+    }
+
     if (this.touch.jump && !this.prevTouch.jump) this.buffers.set('jump', 0.12);
     if (this.touch.dash && !this.prevTouch.dash) this.buffers.set('dash', 0.12);
-    if (this.touch.fire && !this.prevTouch.fire) this.buffers.set('fire', 0.12);
     if (this.touch.quickShot && !this.prevTouch.quickShot) this.buffers.set('quickShot', 0.12);
     if (this.touch.reload && !this.prevTouch.reload) this.buffers.set('reload', 0.12);
 
@@ -188,6 +363,48 @@ export class InputManager {
     this.prevTouch.fire = this.touch.fire;
     this.prevTouch.quickShot = this.touch.quickShot;
     this.prevTouch.reload = this.touch.reload;
+  }
+
+  public getChargeState(): {
+    holding: boolean;
+    charging: boolean;
+    chargeRatio: number;
+    lockedAimCoords: { clientX: number; clientY: number } | null;
+  } {
+    if (this.arenaCharge.active) {
+      const holdSec = this.arenaCharge.holdSec;
+      return {
+        holding: true,
+        charging: holdSec >= CHARGE_TAP_THRESHOLD_SEC,
+        chargeRatio: computeChargeRatio(holdSec),
+        lockedAimCoords: {
+          clientX: this.arenaCharge.anchorClientX,
+          clientY: this.arenaCharge.anchorClientY,
+        },
+      };
+    }
+    if (this.touch.fire) {
+      const holdSec = this.touchFireHoldSec;
+      return {
+        holding: true,
+        charging: holdSec >= CHARGE_TAP_THRESHOLD_SEC,
+        chargeRatio: computeChargeRatio(holdSec),
+        lockedAimCoords: null,
+      };
+    }
+    return {
+      holding: false,
+      charging: false,
+      chargeRatio: 0,
+      lockedAimCoords: null,
+    };
+  }
+
+  public consumeReleasedShots(): ReleasedShotEvent[] {
+    if (this.queuedShots.length === 0) return [];
+    const out = this.queuedShots;
+    this.queuedShots = [];
+    return out;
   }
 
   public consumeBuffer(name: 'jump' | 'dash' | 'fire' | 'quickShot' | 'reload'): boolean {
